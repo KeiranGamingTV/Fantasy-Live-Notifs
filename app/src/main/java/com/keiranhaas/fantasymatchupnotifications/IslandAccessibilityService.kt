@@ -1,8 +1,13 @@
 package com.keiranhaas.fantasymatchupnotifications
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -13,6 +18,10 @@ class IslandAccessibilityService : AccessibilityService() {
 
     private var controller: IslandWindowController? = null
     private var scope: CoroutineScope? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val windowBounds = Rect()
+    private val checkSystemUi = Runnable { updateSystemUiCovering() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -30,6 +39,7 @@ class IslandAccessibilityService : AccessibilityService() {
                     if (snapshot == null) {
                         islandController.hide()
                     } else {
+                        updateSystemUiCovering()
                         islandController.show(snapshot)
                     }
                 }
@@ -37,7 +47,34 @@ class IslandAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                handler.removeCallbacks(checkSystemUi)
+                updateSystemUiCovering()
+                handler.postDelayed(checkSystemUi, 350L)
+            }
+        }
+    }
+
+    private fun updateSystemUiCovering() {
+        val islandController = controller ?: return
+        val threshold = resources.displayMetrics.heightPixels / 6
+
+        val covering = runCatching {
+            windows.any { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) {
+                    false
+                } else {
+                    window.getBoundsInScreen(windowBounds)
+                    windowBounds.height() > threshold
+                }
+            }
+        }.getOrDefault(false)
+
+        islandController.setSystemUiCovering(covering)
+    }
 
     override fun onInterrupt() = Unit
 
@@ -46,7 +83,7 @@ class IslandAccessibilityService : AccessibilityService() {
         controller?.onConfigurationChanged()
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
+    override fun onUnbind(intent: Intent?): Boolean {
         teardown()
         return super.onUnbind(intent)
     }
@@ -57,6 +94,7 @@ class IslandAccessibilityService : AccessibilityService() {
     }
 
     private fun teardown() {
+        handler.removeCallbacks(checkSystemUi)
         scope?.cancel()
         scope = null
         controller?.hide()

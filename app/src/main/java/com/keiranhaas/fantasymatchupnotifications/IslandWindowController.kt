@@ -16,6 +16,7 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -28,9 +29,46 @@ class IslandWindowController(
     private val service: AccessibilityService
 ) {
 
+    private enum class Mode { HIDDEN, COMPACT, EXPANDED }
+
+    private class Spring {
+        var value = 0f
+        var velocity = 0f
+        var target = 0f
+        var stiffness = 250f
+        var dampingRatio = 0.8f
+
+        fun configure(responseSeconds: Float, damping: Float) {
+            val omega = (2.0 * PI / responseSeconds).toFloat()
+            stiffness = omega * omega
+            dampingRatio = damping
+        }
+
+        fun snap(to: Float) {
+            value = to
+            target = to
+            velocity = 0f
+        }
+
+        fun step(seconds: Float): Boolean {
+            val steps = 4
+            val h = seconds / steps
+            val damping = 2f * sqrt(stiffness) * dampingRatio
+            repeat(steps) {
+                val acceleration = -stiffness * (value - target) - damping * velocity
+                velocity += acceleration * h
+                value += velocity * h
+            }
+            if (abs(value - target) < 0.5f && abs(velocity) < 8f) {
+                value = target
+                velocity = 0f
+                return true
+            }
+            return false
+        }
+    }
+
     companion object {
-        private const val STIFFNESS = 420f
-        private const val DAMPING_RATIO = 0.78f
         private const val MAX_FRAME_SECONDS = 1f / 30f
     }
 
@@ -48,17 +86,22 @@ class IslandWindowController(
     private var touchParams: WindowManager.LayoutParams? = null
     private var attached = false
 
-    private var value = 0f
-    private var velocity = 0f
-    private var target = 0f
+    private var mode = Mode.HIDDEN
+    private var systemUiCovering = false
+    private val hiddenRect = RectF()
+
+    private val left = Spring()
+    private val top = Spring()
+    private val right = Spring()
+    private val bottom = Spring()
+    private val springs = listOf(left, top, right, bottom)
+
     private var lastFrameNanos = 0L
     private var frameScheduled = false
 
-    private val damping = 2f * sqrt(STIFFNESS) * DAMPING_RATIO
-
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
         frameScheduled = false
-        stepSpring(frameTimeNanos)
+        stepFrame(frameTimeNanos)
     }
 
     fun show(snapshot: FantasySnapshot) {
@@ -67,16 +110,20 @@ class IslandWindowController(
         updateGeometry(snapshot)
 
         if (!attached) {
+            snapShapeTo(hiddenRect)
             attach()
+            if (!attached) return
+            mode = Mode.HIDDEN
+            setMode(if (systemUiCovering) Mode.HIDDEN else Mode.COMPACT)
         } else {
             applyDrawBounds()
-            applyTouchBounds()
+            retarget()
         }
     }
 
     fun hide() {
         cancelFrames()
-        resetSpring()
+        mode = Mode.HIDDEN
 
         if (attached) {
             runCatching { windowManager.removeView(touchView) }
@@ -87,42 +134,124 @@ class IslandWindowController(
         touchParams = null
     }
 
+    fun setSystemUiCovering(covering: Boolean) {
+        if (systemUiCovering == covering) return
+        systemUiCovering = covering
+        if (!attached) return
+        setMode(if (covering) Mode.HIDDEN else Mode.COMPACT)
+    }
+
     fun onConfigurationChanged() {
         val snapshot = islandView.snapshot ?: return
         cancelFrames()
-        resetSpring()
         updateGeometry(snapshot)
         applyDrawBounds()
+        mode = if (systemUiCovering) Mode.HIDDEN else Mode.COMPACT
+        snapShapeTo(targetRect())
+        updateContent()
         applyTouchBounds()
-    }
-
-    private fun resetSpring() {
-        value = 0f
-        velocity = 0f
-        target = 0f
-        islandView.collapsing = false
-        islandView.progress = 0f
     }
 
     private fun toggle() {
-        if (target >= 0.5f) collapse() else expand()
-    }
-
-    private fun expand() {
-        if (!attached || target == 1f) return
-        target = 1f
-        islandView.collapsing = false
-        touchView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        applyTouchBounds()
-        startFrames()
+        when (mode) {
+            Mode.COMPACT -> {
+                touchView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                setMode(Mode.EXPANDED)
+            }
+            Mode.EXPANDED -> setMode(Mode.COMPACT)
+            Mode.HIDDEN -> Unit
+        }
     }
 
     private fun collapse() {
-        if (!attached || target == 0f) return
-        target = 0f
-        islandView.collapsing = true
+        if (mode == Mode.EXPANDED) {
+            setMode(Mode.COMPACT)
+        }
+    }
+
+    private fun setMode(newMode: Mode) {
+        val previous = mode
+        mode = newMode
+
+        when {
+            newMode == Mode.EXPANDED -> {
+                left.configure(0.42f, 0.74f)
+                right.configure(0.42f, 0.74f)
+                top.configure(0.48f, 0.8f)
+                bottom.configure(0.5f, 0.76f)
+            }
+            newMode == Mode.HIDDEN -> {
+                springs.forEach { it.configure(0.34f, 0.92f) }
+            }
+            previous == Mode.EXPANDED -> {
+                left.configure(0.44f, 0.8f)
+                right.configure(0.44f, 0.8f)
+                top.configure(0.4f, 0.9f)
+                bottom.configure(0.38f, 0.86f)
+            }
+            else -> {
+                left.configure(0.42f, 0.7f)
+                right.configure(0.42f, 0.7f)
+                top.configure(0.36f, 0.82f)
+                bottom.configure(0.36f, 0.82f)
+            }
+        }
+
+        retarget()
         applyTouchBounds()
+    }
+
+    private fun retarget() {
+        val target = targetRect()
+        left.target = target.left
+        top.target = target.top
+        right.target = target.right
+        bottom.target = target.bottom
         startFrames()
+    }
+
+    private fun targetRect(): RectF {
+        return when (mode) {
+            Mode.HIDDEN -> hiddenRect
+            Mode.COMPACT -> islandView.compactRect
+            Mode.EXPANDED -> islandView.expandedRect
+        }
+    }
+
+    private fun snapShapeTo(rect: RectF) {
+        left.snap(rect.left)
+        top.snap(rect.top)
+        right.snap(rect.right)
+        bottom.snap(rect.bottom)
+        updateContent()
+    }
+
+    private fun updateContent() {
+        val shape = islandView.shape
+        shape.set(left.value, top.value, right.value, bottom.value)
+
+        val compact = islandView.compactRect
+        val expanded = islandView.expandedRect
+
+        val growth = ((shape.height() - compact.height()) /
+                max(1f, expanded.height() - compact.height())).coerceIn(0f, 1f)
+
+        val widthRange = max(1f, compact.width() - hiddenRect.width())
+        val widthFactor = ((shape.width() - hiddenRect.width()) / widthRange).coerceIn(0f, 1f)
+
+        val compactFromGrowth = (1f - growth / 0.3f).coerceIn(0f, 1f)
+        val compactFromWidth = (widthFactor * 1.6f - 0.6f).coerceIn(0f, 1f)
+        islandView.compactAlpha = compactFromGrowth * compactFromWidth
+
+        val expandedAlpha = if (mode == Mode.EXPANDED) {
+            ((growth - 0.4f) / 0.6f).coerceIn(0f, 1f)
+        } else {
+            ((growth - 0.75f) / 0.25f).coerceIn(0f, 1f)
+        }
+        islandView.expandedAlpha = expandedAlpha * expandedAlpha
+        islandView.expandedScale = 0.9f + 0.1f * growth
+
+        islandView.invalidate()
     }
 
     private fun baseParams(flags: Int): WindowManager.LayoutParams {
@@ -185,7 +314,17 @@ class IslandWindowController(
     private fun applyTouchBounds() {
         val params = touchParams ?: return
         if (!attached) return
-        if (setBounds(params, touchWindowRect())) {
+
+        val touchable = mode != Mode.HIDDEN
+        val flags = if (touchable) {
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        val flagsChanged = flags != params.flags
+        params.flags = flags
+
+        if (setBounds(params, touchWindowRect()) || flagsChanged) {
             runCatching { windowManager.updateViewLayout(touchView, params) }
         }
     }
@@ -195,17 +334,17 @@ class IslandWindowController(
             0f,
             0f,
             screenWidth(),
-            islandView.expandedRect.bottom + islandView.dp(16f)
+            islandView.expandedRect.bottom + islandView.dp(24f)
         )
     }
 
     private fun touchWindowRect(): RectF {
-        return if (target > 0f) {
-            RectF(islandView.expandedRect)
-        } else {
-            RectF(islandView.compactRect).apply {
+        return when (mode) {
+            Mode.EXPANDED -> RectF(islandView.expandedRect)
+            Mode.COMPACT -> RectF(islandView.compactRect).apply {
                 inset(-islandView.dp(4f), -islandView.dp(4f))
             }
+            Mode.HIDDEN -> RectF(hiddenRect)
         }
     }
 
@@ -268,7 +407,7 @@ class IslandWindowController(
         islandView.setCompactHeight(compactHeight)
 
         val holeWidth = hole?.width()?.coerceAtMost(compactHeight) ?: islandView.dp(12f)
-        val gap = holeWidth + islandView.dp(10f)
+        val gap = holeWidth + islandView.dp(6f)
         val compactWidth = min(
             gap + islandView.compactSideWidth(snapshot) * 2f,
             screenWidth - edge * 2f
@@ -297,7 +436,15 @@ class IslandWindowController(
             compactTop + expandedHeight
         )
 
-        islandView.windowOrigin.set(0f, 0f)
+        val diameter = hole?.let { min(min(it.width(), it.height()), compactHeight) } ?: 0f
+        val hiddenCenterY = hole?.centerY() ?: islandView.compactRect.centerY()
+        hiddenRect.set(
+            centerX - diameter / 2f,
+            hiddenCenterY - diameter / 2f,
+            centerX + diameter / 2f,
+            hiddenCenterY + diameter / 2f
+        )
+
         islandView.cutoutRect = hole
     }
 
@@ -315,7 +462,7 @@ class IslandWindowController(
         }
     }
 
-    private fun stepSpring(frameTimeNanos: Long) {
+    private fun stepFrame(frameTimeNanos: Long) {
         val seconds = if (lastFrameNanos == 0L) {
             1f / 60f
         } else {
@@ -323,24 +470,17 @@ class IslandWindowController(
         }
         lastFrameNanos = frameTimeNanos
 
-        val steps = 4
-        val h = seconds / steps
-        repeat(steps) {
-            val acceleration = -STIFFNESS * (value - target) - damping * velocity
-            velocity += acceleration * h
-            value += velocity * h
+        var settled = true
+        springs.forEach { spring ->
+            if (!spring.step(seconds)) settled = false
         }
 
-        if (abs(value - target) < 0.001f && abs(velocity) < 0.01f) {
-            value = target
-            velocity = 0f
-            islandView.progress = value
-            return
-        }
+        updateContent()
 
-        islandView.progress = value
-        frameScheduled = true
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+        if (!settled) {
+            frameScheduled = true
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
     }
 
     private class TouchView(context: Context) : View(context) {

@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextPaint
@@ -30,16 +29,12 @@ class DynamicIslandView(context: Context) : View(context) {
 
     val compactRect = RectF()
     val expandedRect = RectF()
-    val windowOrigin = PointF()
+    val shape = RectF()
     var cutoutRect: RectF? = null
 
-    var progress = 0f
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    var collapsing = false
+    var compactAlpha = 1f
+    var expandedAlpha = 0f
+    var expandedScale = 1f
 
     var snapshot: FantasySnapshot? = null
         set(value) {
@@ -47,8 +42,6 @@ class DynamicIslandView(context: Context) : View(context) {
             contentDescription = value?.let { describe(it) }
             invalidate()
         }
-
-    private val currentRect = RectF()
 
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
@@ -61,14 +54,9 @@ class DynamicIslandView(context: Context) : View(context) {
     private val scorePaint = textPaint(30f, Color.WHITE, bold = true)
     private val statusPaint = textPaint(13f, Color.WHITE, bold = true)
 
-    private val separatorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(90, 255, 255, 255)
-        strokeWidth = dp(1f)
-    }
-
     private val timeFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
-
     private val maxCompactTextSize = compactPaint.textSize
+    private val compactPadding = dp(12f)
 
     fun dp(value: Float): Float = value * resources.displayMetrics.density
 
@@ -77,63 +65,58 @@ class DynamicIslandView(context: Context) : View(context) {
     }
 
     fun compactSideWidth(snapshot: FantasySnapshot): Float {
-        val template = "888.88"
-        val left = compactPaint.measureText("${snapshot.myTeamAbbrev} $template")
-        val right = compactPaint.measureText("$template ${snapshot.opponentTeamAbbrev}")
-        return max(left, right) + dp(14f) + dp(8f)
+        val left = compactPaint.measureText("${snapshot.myTeamAbbrev} ${formatScore(snapshot.myScore)}")
+        val right = compactPaint.measureText("${formatScore(snapshot.opponentScore)} ${snapshot.opponentTeamAbbrev}")
+        return max(left, right) + compactPadding
     }
 
     override fun onDraw(canvas: Canvas) {
-        val p = progress.coerceIn(-0.05f, 1.05f)
-        val contentProgress = p.coerceIn(0f, 1f)
+        if (shape.width() < 1f || shape.height() < 1f) return
 
-        currentRect.set(
-            lerp(compactRect.left, expandedRect.left, p) - windowOrigin.x,
-            lerp(compactRect.top, expandedRect.top, p) - windowOrigin.y,
-            lerp(compactRect.right, expandedRect.right, p) - windowOrigin.x,
-            lerp(compactRect.bottom, expandedRect.bottom, p) - windowOrigin.y
+        val compactHeight = compactRect.height()
+        val expandedHeight = expandedRect.height()
+        val growth = if (expandedHeight > compactHeight) {
+            ((shape.height() - compactHeight) / (expandedHeight - compactHeight)).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+        val radius = min(
+            lerp(compactHeight / 2f, dp(32f), growth),
+            min(shape.width(), shape.height()) / 2f
         )
-
-        val radius = lerp(compactRect.height() / 2f, dp(30f), contentProgress)
-        canvas.drawRoundRect(currentRect, radius, radius, shapePaint)
+        canvas.drawRoundRect(shape, radius, radius, shapePaint)
 
         val data = snapshot ?: return
 
-        val compactAlpha = (1f - contentProgress / 0.35f).coerceIn(0f, 1f)
-        val expandedAlpha = if (collapsing) {
-            ((contentProgress - 0.8f) / 0.2f).coerceIn(0f, 1f)
-        } else {
-            ((contentProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
-        }
-
         canvas.save()
-        canvas.clipRect(currentRect)
+        canvas.clipRect(shape)
 
-        if (compactAlpha > 0f) {
-            drawCompact(canvas, currentRect, data, compactAlpha)
+        if (compactAlpha > 0.01f) {
+            drawCompact(canvas, shape, data, compactAlpha)
         }
 
-        if (expandedAlpha > 0f) {
-            drawExpanded(canvas, currentRect, data, expandedAlpha)
+        if (expandedAlpha > 0.01f) {
+            canvas.save()
+            canvas.scale(expandedScale, expandedScale, expandedRect.centerX(), expandedRect.top)
+            drawExpanded(canvas, expandedRect, data, expandedAlpha)
+            canvas.restore()
         }
 
         canvas.restore()
     }
 
     private fun drawCompact(canvas: Canvas, r: RectF, data: FantasySnapshot, alpha: Float) {
-        val pad = dp(14f)
         val baseline = centeredBaseline(compactPaint, r.centerY())
         val myAbbrev = "${data.myTeamAbbrev} "
-        val myScore = formatScore(data.myScore)
-        val opponentScore = formatScore(data.opponentScore)
         val opponentAbbrev = " ${data.opponentTeamAbbrev}"
 
         compactPaint.textAlign = Paint.Align.LEFT
-        drawText(canvas, myAbbrev, r.left + pad, baseline, compactPaint, ACCENT, alpha)
+        drawText(canvas, myAbbrev, r.left + compactPadding, baseline, compactPaint, ACCENT, alpha)
         drawText(
             canvas,
-            myScore,
-            r.left + pad + compactPaint.measureText(myAbbrev),
+            formatScore(data.myScore),
+            r.left + compactPadding + compactPaint.measureText(myAbbrev),
             baseline,
             compactPaint,
             Color.WHITE,
@@ -141,35 +124,22 @@ class DynamicIslandView(context: Context) : View(context) {
         )
 
         compactPaint.textAlign = Paint.Align.RIGHT
-        drawText(canvas, opponentAbbrev, r.right - pad, baseline, compactPaint, MUTED, alpha)
+        drawText(canvas, opponentAbbrev, r.right - compactPadding, baseline, compactPaint, MUTED, alpha)
         drawText(
             canvas,
-            opponentScore,
-            r.right - pad - compactPaint.measureText(opponentAbbrev),
+            formatScore(data.opponentScore),
+            r.right - compactPadding - compactPaint.measureText(opponentAbbrev),
             baseline,
             compactPaint,
             Color.WHITE,
             alpha
         )
-
-        if (cutoutRect == null) {
-            separatorPaint.alpha = (90 * alpha).toInt()
-            val half = r.height() * 0.28f
-            canvas.drawLine(r.centerX(), r.centerY() - half, r.centerX(), r.centerY() + half, separatorPaint)
-        }
     }
 
     private fun drawExpanded(canvas: Canvas, r: RectF, data: FantasySnapshot, alpha: Float) {
         val padX = dp(20f)
         val compactHeight = compactRect.height()
-        val hole = cutoutRect?.let {
-            RectF(
-                it.left - windowOrigin.x,
-                it.top - windowOrigin.y,
-                it.right - windowOrigin.x,
-                it.bottom - windowOrigin.y
-            )
-        }
+        val hole = cutoutRect
 
         val headerBaseline = centeredBaseline(smallPaint, r.top + compactHeight / 2f)
         val headerLeftLimit = (hole?.left ?: r.centerX()) - dp(10f)

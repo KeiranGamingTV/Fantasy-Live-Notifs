@@ -5,6 +5,6 @@
 
     <string name="island_service_label">Fantasy Live Notifs Dynamic Island</string>
 
-    <string name="island_service_description">Draws your live ESPN Fantasy matchup in a Dynamic Island around the camera. This service only draws the island. It does not read your screen, your typing, or other apps.</string>
+    <string name="island_service_description">Draws your live ESPN Fantasy matchup in a Dynamic Island around the camera. It only checks the size and type of system windows so it can tuck into the camera when the notification shade, a notification, or the lock screen appears. It never reads the text or contents of your screen or other apps.</string>
 
 </resources>
