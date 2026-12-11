@@ -436,7 +436,7 @@ class IslandWindowController(
         )
 
         val expandedWidth = min(screenWidth - edge * 2f, islandView.dp(420f))
-        val expandedHeight = compactHeight + islandView.dp(96f)
+        val expandedHeight = compactHeight + islandView.dp(112f)
         val expandedLeft = (centerX - expandedWidth / 2f)
             .coerceIn(edge, screenWidth - edge - expandedWidth)
 
