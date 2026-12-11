@@ -50,6 +50,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 import com.keiranhaas.fantasymatchupnotifications.ui.theme.FantasyLiveNotifsTheme
+import com.keiranhaas.fantasymatchupnotifications.model.periodLabel
+import com.keiranhaas.fantasymatchupnotifications.model.statusLabel
+import androidx.compose.ui.text.style.TextAlign
 
 class MainActivity : ComponentActivity() {
 
@@ -411,51 +414,69 @@ private fun MatchupCard(snapshot: FantasySnapshot) {
                 snapshot.leagueName,
                 style = MaterialTheme.typography.titleMedium
             )
-            Text("Week ${snapshot.matchupPeriod}")
+            Text(snapshot.periodLabel())
             HorizontalDivider()
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
+            if (snapshot.hasOpponent) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(snapshot.myTeamAbbrev, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        formatScore(snapshot.myScore),
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(snapshot.myTeamAbbrev, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            formatScore(snapshot.myScore),
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Text("—", style = MaterialTheme.typography.headlineMedium)
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(snapshot.opponentTeamAbbrev, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            formatScore(snapshot.opponentScore),
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
-                Text("—", style = MaterialTheme.typography.headlineMedium)
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(snapshot.opponentTeamAbbrev, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        formatScore(snapshot.opponentScore),
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            HorizontalDivider()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Projected")
                 Text(
-                    "${formatScore(snapshot.myProjectedScore)} • " +
-                            formatScore(snapshot.opponentProjectedScore)
+                    snapshot.statusLabel(),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Bold
+                )
+
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Projected")
+                    Text(
+                        "${formatScore(snapshot.myProjectedScore)} • " +
+                                formatScore(snapshot.opponentProjectedScore)
+                    )
+                }
+            } else {
+                Text(
+                    snapshot.myTeamName,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    snapshot.statusLabel(),
+                    style = MaterialTheme.typography.headlineSmall
                 )
             }
         }

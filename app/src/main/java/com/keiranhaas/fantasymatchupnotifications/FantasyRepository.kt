@@ -1,6 +1,9 @@
 package com.keiranhaas.fantasymatchupnotifications
 
+import com.keiranhaas.fantasymatchupnotifications.model.BracketType
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
+import com.keiranhaas.fantasymatchupnotifications.model.MatchupResult
+import com.keiranhaas.fantasymatchupnotifications.model.MatchupState
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -98,24 +101,26 @@ class FantasyRepository(
         )
 
         val status = root.optJSONObject("status")
+        val settings = root.optJSONObject("settings")
         val teams = root.optJSONArray("teams")
             ?: throw Exception("ESPN did not return any teams.")
 
-        val matchupPeriod =
-            status?.optInt(
-                "currentMatchupPeriod",
-                root.optInt("scoringPeriodId", 1)
-            )
-                ?: root.optInt(
-                    "scoringPeriodId",
-                    1
-                )
+        val scoringPeriod = root.optInt("scoringPeriodId", 1)
+        val matchupPeriod = status?.optInt("currentMatchupPeriod", scoringPeriod) ?: scoringPeriod
+        val seasonActive = status?.optBoolean("isActive", true) ?: true
 
-        val scoringPeriod =
-            root.optInt(
-                "scoringPeriodId",
-                matchupPeriod
-            )
+        val regularSeasonPeriods = settings
+            ?.optJSONObject("scheduleSettings")
+            ?.optInt("matchupPeriodCount", 0)
+            ?: 0
+
+        val inPlayoffs = regularSeasonPeriods in 1 until matchupPeriod
+        val playoffRound = if (inPlayoffs) matchupPeriod - regularSeasonPeriods else 0
+
+        val leagueName = settings
+            ?.optString("name", "Fantasy League")
+            ?.takeIf { it.isNotBlank() }
+            ?: "Fantasy League"
 
         val ownedTeamIds = findTeamsForSession(teams)
 
@@ -136,106 +141,100 @@ class FantasyRepository(
             )
         }
 
-        val myTeam = findTeam(
-            teams,
-            myTeamId
-        )
-            ?: throw Exception(
-                "Your ESPN team could not be found."
-            )
+        val myTeam = findTeam(teams, myTeamId)
+            ?: throw Exception("Your ESPN team could not be found.")
 
-        val schedule =
-            root.optJSONArray("schedule")
-                ?: throw Exception(
-                    "ESPN did not return the matchup schedule."
-                )
+        val schedule = root.optJSONArray("schedule")
+            ?: throw Exception("ESPN did not return the matchup schedule.")
 
         val matchup = findMatchup(
             schedule = schedule,
             teamId = myTeamId,
             matchupPeriod = matchupPeriod
         )
-            ?: throw Exception(
-                "Your current matchup could not be found."
+
+        if (matchup == null) {
+            return FantasySnapshot(
+                leagueId = leagueId,
+                season = season,
+                matchupPeriod = matchupPeriod,
+                scoringPeriod = scoringPeriod,
+                leagueName = leagueName,
+                myTeamId = myTeamId,
+                myTeamName = teamName(myTeam),
+                myTeamAbbrev = myTeam.optString("abbrev", "YOU"),
+                opponentTeamId = -1,
+                opponentTeamName = "",
+                opponentTeamAbbrev = "",
+                myScore = 0.0,
+                opponentScore = 0.0,
+                myProjectedScore = 0.0,
+                opponentProjectedScore = 0.0,
+                winner = "UNDECIDED",
+                state = if (seasonActive) MatchupState.NO_MATCHUP else MatchupState.SEASON_OVER,
+                bracket = if (inPlayoffs) BracketType.PLAYOFFS else BracketType.REGULAR,
+                playoffRound = playoffRound
             )
+        }
 
         val home = matchup.optJSONObject("home")
         val away = matchup.optJSONObject("away")
 
-        val isHome =
-            home?.optInt("teamId", -1) == myTeamId
+        val isHome = home?.optInt("teamId", -1) == myTeamId
+        val mine = (if (isHome) home else away)
+            ?: throw Exception("ESPN returned an incomplete matchup.")
+        val opponent = if (isHome) away else home
 
-        val mine =
-            if (isHome) home else away
-
-        val opponent =
-            if (isHome) away else home
-
-        if (mine == null || opponent == null) {
-            throw Exception(
-                "ESPN returned an incomplete matchup."
-            )
+        val bracket = when (matchup.optString("playoffTierType", "NONE")) {
+            "NONE", "" -> if (inPlayoffs) BracketType.PLAYOFFS else BracketType.REGULAR
+            "WINNERS_BRACKET" -> BracketType.PLAYOFFS
+            else -> BracketType.CONSOLATION
         }
 
-        val opponentTeamId =
-            opponent.optInt(
-                "teamId",
-                -1
-            )
+        val opponentTeamId = opponent?.optInt("teamId", -1) ?: -1
+        val opponentTeam = if (opponentTeamId > 0) findTeam(teams, opponentTeamId) else null
 
-        val opponentTeam =
-            findTeam(
-                teams,
-                opponentTeamId
-            )
+        val myScore = liveScore(mine)
+        val opponentScore = opponent?.let(::liveScore) ?: 0.0
 
-        val myScore =
-            liveScore(mine)
+        val winner = matchup.optString("winner", "UNDECIDED")
 
-        val opponentScore =
-            liveScore(opponent)
+        val result = when (winner) {
+            "TIE" -> MatchupResult.TIED
+            "HOME" -> if (isHome) MatchupResult.WON else MatchupResult.LOST
+            "AWAY" -> if (isHome) MatchupResult.LOST else MatchupResult.WON
+            else -> MatchupResult.NONE
+        }
 
-        val myProjected =
-            projectedScore(mine)
-
-        val opponentProjected =
-            projectedScore(opponent)
+        val state = when {
+            opponent == null || opponentTeamId <= 0 -> MatchupState.BYE
+            !seasonActive -> MatchupState.SEASON_OVER
+            result != MatchupResult.NONE -> MatchupState.FINAL
+            myScore != 0.0 || opponentScore != 0.0 -> MatchupState.LIVE
+            else -> MatchupState.PREGAME
+        }
 
         return FantasySnapshot(
             leagueId = leagueId,
             season = season,
             matchupPeriod = matchupPeriod,
             scoringPeriod = scoringPeriod,
-            leagueName = root.optJSONObject("settings")
-                ?.optString(
-                    "name",
-                    "Fantasy League"
-                )
-                ?: "Fantasy League",
+            leagueName = leagueName,
             myTeamId = myTeamId,
             myTeamName = teamName(myTeam),
-            myTeamAbbrev = myTeam.optString(
-                "abbrev",
-                "YOU"
-            ),
+            myTeamAbbrev = myTeam.optString("abbrev", "YOU"),
             opponentTeamId = opponentTeamId,
-            opponentTeamName =
-                opponentTeam?.let(::teamName)
-                    ?: "Opponent",
-            opponentTeamAbbrev =
-                opponentTeam?.optString(
-                    "abbrev",
-                    "OPP"
-                )
-                    ?: "OPP",
+            opponentTeamName = opponentTeam?.let(::teamName) ?: "",
+            opponentTeamAbbrev = opponentTeam?.optString("abbrev", "OPP") ?: "",
             myScore = myScore,
             opponentScore = opponentScore,
-            myProjectedScore = myProjected,
-            opponentProjectedScore = opponentProjected,
-            winner = matchup.optString(
-                "winner",
-                "UNDECIDED"
-            )
+            myProjectedScore = projectedScore(mine),
+            opponentProjectedScore = opponent?.let(::projectedScore) ?: 0.0,
+            winner = winner,
+            state = state,
+            result = result,
+            bracket = bracket,
+            playoffRound = playoffRound
         )
     }
 

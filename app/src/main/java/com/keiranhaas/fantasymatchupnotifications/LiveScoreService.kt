@@ -15,6 +15,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.keiranhaas.fantasymatchupnotifications.model.MatchupState
 
 class LiveScoreService : Service() {
 
@@ -22,7 +23,8 @@ class LiveScoreService : Service() {
         const val ACTION_START = "com.keiranhaas.fantasymatchupnotifications.START"
         const val ACTION_STOP = "com.keiranhaas.fantasymatchupnotifications.STOP"
 
-        private const val POLL_INTERVAL_MS = 60_000L
+        private const val LIVE_POLL_MS = 60_000L
+        private const val IDLE_POLL_MS = 15 * 60_000L
 
         fun start(context: Context) {
             val intent = Intent(context, LiveScoreService::class.java).apply {
@@ -81,20 +83,19 @@ class LiveScoreService : Service() {
 
         pollingJob = serviceScope.launch {
             while (isActive) {
-                pollOnce()
-                delay(POLL_INTERVAL_MS)
+                delay(pollOnce())
             }
         }
     }
 
-    private suspend fun pollOnce() {
+    private suspend fun pollOnce(): Long {
         val leagueId = prefs.leagueId
         val season = prefs.season
         val teamId = prefs.teamId
 
         if (leagueId == null || season == null || teamId == null) {
             showFailure("Open Fantasy Live Notifs and choose your league.")
-            return
+            return LIVE_POLL_MS
         }
 
         try {
@@ -110,6 +111,11 @@ class LiveScoreService : Service() {
                 lastPollFailed = false
                 notificationHelper.showTracking()
             }
+
+            return when (snapshot.state) {
+                MatchupState.LIVE, MatchupState.PREGAME -> LIVE_POLL_MS
+                else -> IDLE_POLL_MS
+            }
         } catch (exception: EspnApiException) {
             if (exception.isAuthFailure) {
                 notificationHelper.showError("Your ESPN sign-in expired. Reconnect ESPN.")
@@ -120,6 +126,8 @@ class LiveScoreService : Service() {
         } catch (_: Exception) {
             showFailure("Unable to update matchup. Retrying…")
         }
+
+        return LIVE_POLL_MS
     }
 
     private fun showFailure(message: String) {
