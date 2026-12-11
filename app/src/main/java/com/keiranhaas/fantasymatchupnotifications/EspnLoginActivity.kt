@@ -37,7 +37,7 @@ class EspnLoginActivity : Activity() {
         const val EXTRA_DISCOVERY_ONLY = "discovery_only"
 
         private const val LOGIN_URL = "https://www.espn.com/login"
-        private const val FANTASY_HOME_URL = "https://fantasy.espn.com/football/"
+        private const val FANTASY_HOME_URL = "https://www.espn.com/fantasy/football/"
         private const val COOKIE_URL = "https://www.espn.com/"
         private const val SESSION_POLL_MS = 1_500L
 
@@ -222,17 +222,11 @@ class EspnLoginActivity : Activity() {
 
         if (espnS2 == null || swid == null) {
             if (userInitiated) {
-                val names = allCookies
-                    .split(';')
-                    .map { it.substringBefore('=').trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .sorted()
-                    .joinToString(", ")
-                    .ifEmpty { "none" }
-
                 statusText.text =
-                    "ESPN hasn't finished signing you in yet (cookies seen: $names). Complete the sign-in, then tap Continue."
+                    "ESPN hasn't finished signing you in yet. " +
+                            "espn_s2: ${if (espnS2 != null) "found" else "missing"}, " +
+                            "SWID: ${if (swid != null) "found" else "missing"}, " +
+                            "login cookie fields: ${describeOneIdCookie(allCookies)}"
             }
             return false
         }
@@ -424,6 +418,47 @@ class EspnLoginActivity : Activity() {
             ?.takeIf { it.isNotBlank() }
     }
 
+    private fun isFantasyPage(uri: Uri): Boolean {
+        val host = uri.host?.lowercase() ?: return false
+        return host == "fantasy.espn.com" ||
+                ((host == "www.espn.com" || host == "espn.com") &&
+                        uri.path?.startsWith("/fantasy") == true)
+    }
+
+    private fun describeOneIdCookie(cookieHeader: String): String {
+        val raw = findCookie(cookieHeader, "ESPN-ONESITE.WEB-PROD.api") ?: return "absent"
+        val decoded = runCatching { Uri.decode(raw) }.getOrDefault(raw)
+        val parts = decoded.split('.')
+
+        val texts = listOfNotNull(
+            decoded,
+            runCatching {
+                String(android.util.Base64.decode(decoded, android.util.Base64.DEFAULT))
+            }.getOrNull(),
+            if (parts.size == 3) {
+                runCatching {
+                    String(android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE))
+                }.getOrNull()
+            } else {
+                null
+            }
+        )
+
+        for (text in texts) {
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: continue
+            return describeKeys(json, depth = 0)
+        }
+
+        return "not JSON (${raw.length} chars, ${parts.size - 1} dots)"
+    }
+
+    private fun describeKeys(json: JSONObject, depth: Int): String {
+        return json.keys().asSequence().map { key ->
+            val child = json.optJSONObject(key)
+            if (child != null && depth < 1) "$key{${describeKeys(child, depth + 1)}}" else key
+        }.joinToString(", ")
+    }
+
     private inner class LoginWebViewClient : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(
@@ -475,7 +510,7 @@ class EspnLoginActivity : Activity() {
                         fantasyBounceDone = true
                         showStatus("Finishing sign-in on ESPN Fantasy…")
                         view.loadUrl(FANTASY_HOME_URL)
-                    } else if (fantasyBounceDone && host == "fantasy.espn.com") {
+                    } else if (fantasyBounceDone && isFantasyPage(uri)) {
                         showStatus(
                             "If ESPN Fantasy still shows Log In, sign in on this page. This screen continues automatically.",
                             "Continue"
@@ -488,7 +523,7 @@ class EspnLoginActivity : Activity() {
                 }
 
                 Stage.DISCOVERING -> {
-                    if (host == "fantasy.espn.com" && !discoveryStarted) {
+                    if (isFantasyPage(uri) && !discoveryStarted) {
                         discoveryStarted = true
                         showStatus("Finding your Fantasy league…")
                         discoverLeagues()
