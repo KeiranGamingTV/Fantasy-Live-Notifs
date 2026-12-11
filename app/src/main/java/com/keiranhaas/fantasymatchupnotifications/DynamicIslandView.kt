@@ -1,10 +1,14 @@
 package com.keiranhaas.fantasymatchupnotifications
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.text.TextPaint
@@ -15,10 +19,8 @@ import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 import com.keiranhaas.fantasymatchupnotifications.model.MatchupResult
 import com.keiranhaas.fantasymatchupnotifications.model.MatchupState
 import com.keiranhaas.fantasymatchupnotifications.model.formatPoints
-import com.keiranhaas.fantasymatchupnotifications.model.periodLabel
+import com.keiranhaas.fantasymatchupnotifications.model.shortPeriodLabel
 import com.keiranhaas.fantasymatchupnotifications.model.statusLabel
-import java.text.DateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -33,6 +35,7 @@ class DynamicIslandView(context: Context) : View(context) {
         private val LEADING = Color.rgb(52, 199, 89)
         private val TRAILING = Color.rgb(255, 69, 58)
         private val MUTED = Color.rgb(160, 160, 168)
+        private val FALLBACK = Color.rgb(44, 44, 52)
 
         private const val COLOR_IN_MS = 150L
         private const val ROLL_MS = 900L
@@ -49,6 +52,23 @@ class DynamicIslandView(context: Context) : View(context) {
     var compactAlpha = 1f
     var expandedAlpha = 0f
     var expandedScale = 1f
+
+    private var myShader: BitmapShader? = null
+    private var opponentShader: BitmapShader? = null
+
+    var myLogo: Bitmap? = null
+        set(value) {
+            field = value
+            myShader = value?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            invalidate()
+        }
+
+    var opponentLogo: Bitmap? = null
+        set(value) {
+            field = value
+            opponentShader = value?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            invalidate()
+        }
 
     private val myRoll = ScoreRoll()
     private val opponentRoll = ScoreRoll()
@@ -79,42 +99,51 @@ class DynamicIslandView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
 
+    private val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FALLBACK }
+    private val logoMatrix = Matrix()
+
+    private val letterPaint = textPaint(14f, Color.WHITE, bold = true)
     private val compactPaint = textPaint(13f, Color.WHITE, bold = true)
     private val smallPaint = textPaint(12f, MUTED, bold = false)
-    private val namePaint = textPaint(14f, Color.WHITE, bold = true)
-    private val scorePaint = textPaint(30f, Color.WHITE, bold = true)
-    private val messagePaint = textPaint(22f, Color.WHITE, bold = true)
+    private val scorePaint = textPaint(34f, Color.WHITE, bold = true)
+    private val messagePaint = textPaint(20f, Color.WHITE, bold = true)
     private val statusPaint = textPaint(13f, Color.WHITE, bold = true)
 
-    private val timeFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
     private val maxCompactTextSize = compactPaint.textSize
+    private val baseScoreSize = scorePaint.textSize
     private val compactPadding = dp(12f)
+    private val compactInset = dp(3f)
+    private var compactLogoSize = dp(24f)
 
     fun dp(value: Float): Float = value * resources.displayMetrics.density
 
     fun setCompactHeight(height: Float) {
         compactPaint.textSize = min(maxCompactTextSize, height * 0.42f)
+        compactLogoSize = max(dp(14f), height - compactInset * 2f)
     }
 
     fun compactSideWidth(snapshot: FantasySnapshot): Float {
-        val left = compactPaint.measureText(compactLeftText(snapshot))
-        val right = compactPaint.measureText(compactRightText(snapshot))
-        return max(left, right) + compactPadding
-    }
+        val logoBlock = compactInset + compactLogoSize + dp(6f)
 
-    private fun compactLeftText(data: FantasySnapshot): String {
-        return if (data.hasOpponent) {
-            "${data.myTeamAbbrev} ${formatPoints(data.myScore)}"
+        return if (snapshot.hasOpponent) {
+            val score = max(
+                compactPaint.measureText(formatPoints(snapshot.myScore)),
+                compactPaint.measureText(formatPoints(snapshot.opponentScore))
+            )
+            logoBlock + score + dp(10f)
         } else {
-            data.myTeamAbbrev
+            max(
+                logoBlock + dp(4f),
+                compactPaint.measureText(compactRightText(snapshot)) + compactPadding
+            )
         }
     }
 
     private fun compactRightText(data: FantasySnapshot): String {
-        return when {
-            data.hasOpponent -> "${formatPoints(data.opponentScore)} ${data.opponentTeamAbbrev}"
-            data.state == MatchupState.BYE -> "BYE"
-            data.state == MatchupState.SEASON_OVER -> "END"
+        return when (data.state) {
+            MatchupState.BYE -> "BYE"
+            MatchupState.SEASON_OVER -> "END"
             else -> "OFF"
         }
     }
@@ -161,24 +190,31 @@ class DynamicIslandView(context: Context) : View(context) {
     }
 
     private fun drawCompact(canvas: Canvas, r: RectF, data: FantasySnapshot, alpha: Float, now: Long) {
-        val baseline = centeredBaseline(compactPaint, r.centerY())
-        val myAbbrev = "${data.myTeamAbbrev} "
-        val leftX = r.left + compactPadding
-        val rightX = r.right - compactPadding
+        val radius = compactLogoSize / 2f
+        val cy = r.centerY()
+        val baseline = centeredBaseline(compactPaint, cy)
 
-        compactPaint.textAlign = Paint.Align.LEFT
-        drawText(canvas, myAbbrev, leftX, baseline, compactPaint, abbrevColor(data), alpha)
+        drawLogo(
+            canvas,
+            myLogo,
+            myShader,
+            data.myTeamAbbrev,
+            r.left + compactInset + radius,
+            cy,
+            radius,
+            alpha
+        )
 
         if (!data.hasOpponent) {
             compactPaint.textAlign = Paint.Align.RIGHT
-            drawText(canvas, compactRightText(data), rightX, baseline, compactPaint, MUTED, alpha)
+            drawText(canvas, compactRightText(data), r.right - compactPadding, baseline, compactPaint, MUTED, alpha)
             return
         }
 
         myRoll.draw(
             canvas,
             compactPaint,
-            leftX + compactPaint.measureText(myAbbrev),
+            r.left + compactInset + compactLogoSize + dp(6f),
             baseline,
             Paint.Align.LEFT,
             data.myScore,
@@ -187,14 +223,21 @@ class DynamicIslandView(context: Context) : View(context) {
             now
         )
 
-        val opponentAbbrev = " ${data.opponentTeamAbbrev}"
-        compactPaint.textAlign = Paint.Align.RIGHT
-        drawText(canvas, opponentAbbrev, rightX, baseline, compactPaint, MUTED, alpha)
+        drawLogo(
+            canvas,
+            opponentLogo,
+            opponentShader,
+            data.opponentTeamAbbrev,
+            r.right - compactInset - radius,
+            cy,
+            radius,
+            alpha
+        )
 
         opponentRoll.draw(
             canvas,
             compactPaint,
-            rightX - compactPaint.measureText(opponentAbbrev),
+            r.right - compactInset - compactLogoSize - dp(6f),
             baseline,
             Paint.Align.RIGHT,
             data.opponentScore,
@@ -213,11 +256,10 @@ class DynamicIslandView(context: Context) : View(context) {
         val headerLeftLimit = (hole?.left ?: r.centerX()) - dp(10f)
         val headerRightStart = (hole?.right ?: r.centerX()) + dp(10f)
 
-        val header = "${data.leagueName} · ${data.periodLabel()}"
         smallPaint.textAlign = Paint.Align.LEFT
         drawText(
             canvas,
-            ellipsize(header, smallPaint, headerLeftLimit - (r.left + padX)),
+            ellipsize(data.shortPeriodLabel(), smallPaint, headerLeftLimit - (r.left + padX)),
             r.left + padX,
             headerBaseline,
             smallPaint,
@@ -225,11 +267,10 @@ class DynamicIslandView(context: Context) : View(context) {
             alpha
         )
 
-        val updated = "Updated ${timeFormat.format(Date(data.updatedAt))}"
         smallPaint.textAlign = Paint.Align.RIGHT
         drawText(
             canvas,
-            ellipsize(updated, smallPaint, (r.right - padX) - headerRightStart),
+            ellipsize(data.leagueName, smallPaint, (r.right - padX) - headerRightStart),
             r.right - padX,
             headerBaseline,
             smallPaint,
@@ -237,31 +278,23 @@ class DynamicIslandView(context: Context) : View(context) {
             alpha
         )
 
-        val columnTop = r.top + compactHeight + dp(6f)
-        val nameBaseline = columnTop + dp(18f)
-        val scoreBaseline = columnTop + dp(54f)
-        val projectedBaseline = columnTop + dp(76f)
+        val rowTop = r.top + compactHeight + dp(4f)
+        val logoSize = dp(56f)
+        val logoRadius = logoSize / 2f
+        val gap = dp(10f)
         val leftX = r.left + padX
         val rightX = r.right - padX
+        val logoCy = rowTop + logoRadius
+
+        drawLogo(canvas, myLogo, myShader, data.myTeamAbbrev, leftX + logoRadius, logoCy, logoRadius, alpha)
 
         if (!data.hasOpponent) {
-            namePaint.textAlign = Paint.Align.CENTER
+            messagePaint.textAlign = Paint.Align.LEFT
             drawText(
                 canvas,
-                ellipsize(data.myTeamName, namePaint, r.width() - padX * 2f),
-                r.centerX(),
-                nameBaseline,
-                namePaint,
-                ACCENT,
-                alpha
-            )
-
-            messagePaint.textAlign = Paint.Align.CENTER
-            drawText(
-                canvas,
-                ellipsize(data.statusLabel(), messagePaint, r.width() - padX * 2f),
-                r.centerX(),
-                scoreBaseline,
+                ellipsize(data.statusLabel(), messagePaint, rightX - (leftX + logoSize + gap)),
+                leftX + logoSize + gap,
+                centeredBaseline(messagePaint, logoCy),
                 messagePaint,
                 MUTED,
                 alpha
@@ -269,29 +302,67 @@ class DynamicIslandView(context: Context) : View(context) {
             return
         }
 
-        val columnWidth = (r.width() - padX * 2f - dp(16f)) / 2f
+        drawLogo(canvas, opponentLogo, opponentShader, data.opponentTeamAbbrev, rightX - logoRadius, logoCy, logoRadius, alpha)
 
-        namePaint.textAlign = Paint.Align.LEFT
+        val available = (r.width() - padX * 2f - (logoSize + gap) * 2f - dp(12f)) / 2f
+        val widest = max(
+            baseScoreWidth(formatPoints(data.myScore)),
+            baseScoreWidth(formatPoints(data.opponentScore))
+        )
+        scorePaint.textSize = if (widest > available && widest > 0f) baseScoreSize * available / widest else baseScoreSize
+
+        val scoreBaseline = rowTop + dp(34f)
+        val projectedBaseline = rowTop + dp(52f)
+
+        val myScoreX = leftX + logoSize + gap
+        myRoll.draw(canvas, scorePaint, myScoreX, scoreBaseline, Paint.Align.LEFT, data.myScore, Color.WHITE, alpha, now)
         smallPaint.textAlign = Paint.Align.LEFT
-        drawText(canvas, ellipsize(data.myTeamName, namePaint, columnWidth), leftX, nameBaseline, namePaint, ACCENT, alpha)
-        myRoll.draw(canvas, scorePaint, leftX, scoreBaseline, Paint.Align.LEFT, data.myScore, Color.WHITE, alpha, now)
-        drawText(canvas, "Proj ${formatPoints(data.myProjectedScore)}", leftX, projectedBaseline, smallPaint, MUTED, alpha)
+        drawText(canvas, formatPoints(data.myProjectedScore), myScoreX, projectedBaseline, smallPaint, MUTED, alpha)
 
-        namePaint.textAlign = Paint.Align.RIGHT
+        val opponentScoreX = rightX - logoSize - gap
+        opponentRoll.draw(canvas, scorePaint, opponentScoreX, scoreBaseline, Paint.Align.RIGHT, data.opponentScore, Color.WHITE, alpha, now)
         smallPaint.textAlign = Paint.Align.RIGHT
-        drawText(canvas, ellipsize(data.opponentTeamName, namePaint, columnWidth), rightX, nameBaseline, namePaint, Color.WHITE, alpha)
-        opponentRoll.draw(canvas, scorePaint, rightX, scoreBaseline, Paint.Align.RIGHT, data.opponentScore, Color.WHITE, alpha, now)
-        drawText(canvas, "Proj ${formatPoints(data.opponentProjectedScore)}", rightX, projectedBaseline, smallPaint, MUTED, alpha)
+        drawText(canvas, formatPoints(data.opponentProjectedScore), opponentScoreX, projectedBaseline, smallPaint, MUTED, alpha)
+
+        scorePaint.textSize = baseScoreSize
 
         statusPaint.textAlign = Paint.Align.CENTER
-        drawText(canvas, data.statusLabel(), r.centerX(), r.bottom - dp(16f), statusPaint, statusColor(data), alpha)
+        drawText(canvas, data.statusLabel(), r.centerX(), r.bottom - dp(14f), statusPaint, statusColor(data), alpha)
     }
 
-    private fun abbrevColor(data: FantasySnapshot): Int {
-        return when (data.result) {
-            MatchupResult.WON -> LEADING
-            MatchupResult.LOST -> TRAILING
-            else -> ACCENT
+    private fun baseScoreWidth(text: String): Float {
+        scorePaint.textSize = baseScoreSize
+        return scorePaint.measureText(text)
+    }
+
+    private fun drawLogo(
+        canvas: Canvas,
+        bitmap: Bitmap?,
+        shader: BitmapShader?,
+        abbrev: String,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        alpha: Float
+    ) {
+        if (bitmap != null && shader != null) {
+            val side = min(bitmap.width, bitmap.height).toFloat()
+            val scale = radius * 2f / side
+            logoMatrix.setScale(scale, scale)
+            logoMatrix.postTranslate(cx - bitmap.width * scale / 2f, cy - bitmap.height * scale / 2f)
+            shader.setLocalMatrix(logoMatrix)
+            logoPaint.shader = shader
+            logoPaint.alpha = (255 * alpha).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, radius, logoPaint)
+            logoPaint.shader = null
+        } else {
+            fallbackPaint.alpha = (255 * alpha).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, radius, fallbackPaint)
+
+            letterPaint.textSize = radius * 0.95f
+            letterPaint.textAlign = Paint.Align.CENTER
+            val letter = abbrev.trim().take(1).uppercase().ifEmpty { "?" }
+            drawText(canvas, letter, cx, centeredBaseline(letterPaint, cy), letterPaint, Color.WHITE, alpha)
         }
     }
 
