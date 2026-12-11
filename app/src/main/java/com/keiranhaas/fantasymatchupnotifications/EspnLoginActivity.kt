@@ -36,7 +36,7 @@ class EspnLoginActivity : Activity() {
         const val EXTRA_ERROR = "error"
         const val EXTRA_DISCOVERY_ONLY = "discovery_only"
 
-        private const val LOGIN_URL = "https://www.espn.com/login"
+        private const val LOGIN_URL = "https://www.espn.com/fantasy/football"
         private const val FANTASY_HOME_URL = "https://www.espn.com/fantasy/football/"
         private const val COOKIE_URL = "https://www.espn.com/"
         private const val SESSION_POLL_MS = 1_500L
@@ -183,6 +183,8 @@ class EspnLoginActivity : Activity() {
     private fun startSignIn() {
         stage = Stage.SIGN_IN
         discoveryStarted = false
+        fantasyBounceDone = true
+        navigationLog.clear()
         showSignInStatus()
 
         val cookies = CookieManager.getInstance()
@@ -530,7 +532,7 @@ class EspnLoginActivity : Activity() {
                         view.loadUrl(FANTASY_HOME_URL)
                     } else if (fantasyBounceDone && isFantasyPage(uri)) {
                         showStatus(
-                            "If ESPN Fantasy still shows Log In, sign in on this page. This screen continues automatically.",
+                            "Tap the profile icon at the top of ESPN Fantasy and choose Log In. This screen continues automatically.",
                             "Continue"
                         ) {
                             captureSession(userInitiated = true)
