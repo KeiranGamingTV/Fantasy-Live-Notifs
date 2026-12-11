@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.CookieManager
 import android.webkit.SafeBrowsingResponse
 import android.webkit.WebChromeClient
@@ -73,6 +74,7 @@ class EspnLoginActivity : Activity() {
     private var discoveryStarted = false
     private var mainFrameFailed = false
     private var webDataCleared = false
+    private var lastUpgradedUrl: String? = null
 
     private val sessionWatcher = object : Runnable {
         override fun run() {
@@ -90,6 +92,16 @@ class EspnLoginActivity : Activity() {
         sessionStore = SecureSessionStore(this)
 
         val root = FrameLayout(this)
+
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or
+                        WindowInsets.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsets.CONSUMED
+        }
 
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -379,11 +391,13 @@ class EspnLoginActivity : Activity() {
     }
 
     private fun isAllowedUri(uri: Uri, isMainFrame: Boolean): Boolean {
-        if (!isMainFrame && uri.scheme == "about") {
+        val scheme = uri.scheme?.lowercase()
+
+        if (!isMainFrame && scheme == "about") {
             return uri.toString() == "about:blank" || uri.toString() == "about:srcdoc"
         }
 
-        if (uri.scheme != "https") return false
+        if (scheme != "https") return false
 
         val host = uri.host?.lowercase() ?: return false
 
@@ -406,11 +420,24 @@ class EspnLoginActivity : Activity() {
             view: WebView,
             request: WebResourceRequest
         ): Boolean {
-            if (isAllowedUri(request.url, request.isForMainFrame)) return false
+            val uri = request.url
+
+            if (isAllowedUri(uri, request.isForMainFrame)) return false
+
+            if (request.isForMainFrame && uri.scheme.equals("http", ignoreCase = true)) {
+                val secure = uri.buildUpon().scheme("https").build()
+                val secureUrl = secure.toString()
+
+                if (isAllowedUri(secure, isMainFrame = true) && secureUrl != lastUpgradedUrl) {
+                    lastUpgradedUrl = secureUrl
+                    view.loadUrl(secureUrl)
+                    return true
+                }
+            }
 
             if (request.isForMainFrame && stage != Stage.FINISHING) {
                 statusText.text =
-                    "Blocked a page outside ESPN sign-in (${request.url.host ?: request.url.scheme})."
+                    "Blocked a page outside ESPN sign-in (${uri.scheme}://${uri.host.orEmpty()})."
             }
             return true
         }
@@ -420,6 +447,8 @@ class EspnLoginActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            lastUpgradedUrl = null
+
             if (stage == Stage.FINISHING || mainFrameFailed || url.isNullOrBlank()) return
 
             val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull()
