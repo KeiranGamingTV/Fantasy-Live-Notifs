@@ -93,7 +93,7 @@ class NotificationHelper(
                     context,
                     1,
                     mainIntent,
-                    androidx.core.app.PendingIntentCompat.FLAG_IMMUTABLE
+                    androidx.core.app.PendingIntentCompaFLAG_IMMUTABLE
                 )
 
         val stopIntent =
