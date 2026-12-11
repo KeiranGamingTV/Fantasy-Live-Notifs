@@ -11,29 +11,31 @@ class FantasyRepository(
 
     fun resolveLeague(
         candidate: EspnLeagueCandidate
-    ): FantasyLeagueOption? {
+    ): List<FantasyLeagueOption> {
 
         val root = api.getLeague(
             season = candidate.season,
             leagueId = candidate.leagueId
         )
 
-        val teams = root.optJSONArray("teams") ?: return null
-        val myTeamId = findTeamForSession(teams) ?: return null
-        val myTeam = findTeam(teams, myTeamId) ?: return null
+        val teams = root.optJSONArray("teams") ?: return emptyList()
 
         val leagueName = root.optJSONObject("settings")
             ?.optString("name", "Fantasy League")
             ?.takeIf { it.isNotBlank() }
             ?: "Fantasy League"
 
-        return FantasyLeagueOption(
-            leagueId = candidate.leagueId,
-            season = candidate.season,
-            leagueName = leagueName,
-            teamId = myTeamId,
-            teamName = teamName(myTeam)
-        )
+        return findTeamsForSession(teams).mapNotNull { teamId ->
+            val team = findTeam(teams, teamId) ?: return@mapNotNull null
+
+            FantasyLeagueOption(
+                leagueId = candidate.leagueId,
+                season = candidate.season,
+                leagueName = leagueName,
+                teamId = teamId,
+                teamName = teamName(team)
+            )
+        }
     }
 
     fun discoverLeagueCandidates(): List<EspnLeagueCandidate> {
@@ -115,14 +117,24 @@ class FantasyRepository(
                 matchupPeriod
             )
 
-        val myTeamId =
-            preferredTeamId
-                ?: findTeamForSession(
-                    teams
-                )
+        val ownedTeamIds = findTeamsForSession(teams)
+
+        val myTeamId = when {
+            ownedTeamIds.isEmpty() -> throw Exception(
+                "Your ESPN account doesn't own a team in this league. Tap Find My League to choose again."
+            )
+
+            preferredTeamId != null -> preferredTeamId.takeIf { it in ownedTeamIds }
                 ?: throw Exception(
-                    "Fantasy Live Notifs could not match your ESPN account to a team in this league."
+                    "Your saved team is no longer linked to your ESPN account. Tap Find My League to choose again."
                 )
+
+            ownedTeamIds.size == 1 -> ownedTeamIds.first()
+
+            else -> throw Exception(
+                "Your ESPN account owns more than one team in this league. Tap Find My League to choose one."
+            )
+        }
 
         val myTeam = findTeam(
             teams,
@@ -227,50 +239,39 @@ class FantasyRepository(
         )
     }
 
-    private fun findTeamForSession(
+    private fun findTeamsForSession(
         teams: JSONArray
-    ): Int? {
+    ): List<Int> {
 
-        val session = sessionStore.getSession()
-            ?: return null
+        val session = sessionStore.getSession() ?: return emptyList()
+        val normalizedSwid = normalizeSwid(session.swid)
+        if (normalizedSwid.isEmpty()) return emptyList()
 
-        val normalizedSwid =
-            normalizeSwid(session.swid)
+        val owned = mutableListOf<Int>()
 
         for (index in 0 until teams.length()) {
-            val team = teams.optJSONObject(index)
-                ?: continue
+            val team = teams.optJSONObject(index) ?: continue
+            val teamId = team.optInt("id", -1)
+            if (teamId <= 0) continue
 
-            val owners =
-                team.optJSONArray("owners")
-                    ?: continue
+            val owners = team.optJSONArray("owners") ?: continue
 
             for (ownerIndex in 0 until owners.length()) {
-                val owner =
-                    owners.optString(
-                        ownerIndex,
-                        ""
-                    )
-
-                if (
-                    normalizeSwid(owner) ==
-                    normalizedSwid
-                ) {
-                    return team.optInt(
-                        "id",
-                        -1
-                    ).takeIf { it > 0 }
+                if (normalizeSwid(owners.optString(ownerIndex, "")) == normalizedSwid) {
+                    owned += teamId
+                    break
                 }
             }
         }
 
-        return null
+        return owned.distinct()
     }
 
     private fun normalizeSwid(
         value: String
     ): String {
         return value
+            .trim()
             .removePrefix("{")
             .removeSuffix("}")
             .trim()

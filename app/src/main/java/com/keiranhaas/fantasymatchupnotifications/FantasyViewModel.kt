@@ -157,8 +157,8 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
         return candidates
             .distinctBy { "${it.season}:${it.leagueId}" }
             .take(MAX_CANDIDATES)
-            .mapNotNull { candidate ->
-                runCatching { repository.resolveLeague(candidate) }.getOrNull()
+            .flatMap { candidate ->
+                runCatching { repository.resolveLeague(candidate) }.getOrDefault(emptyList())
             }
     }
 
