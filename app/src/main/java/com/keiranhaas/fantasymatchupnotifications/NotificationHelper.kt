@@ -1,0 +1,250 @@
+package com.keiranhaas.fantasymatchupnotifications
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
+
+class NotificationHelper(
+    private val context: Context
+) {
+
+    companion object {
+        const val CHANNEL_ID =
+            "fantasy_live_matchup"
+
+        const val NOTIFICATION_ID =
+            1001
+    }
+
+    private val manager =
+        context.getSystemService(
+            Context.NOTIFICATION_SERVICE
+        ) as NotificationManager
+
+    init {
+        createChannel()
+    }
+
+    private fun createChannel() {
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
+            val channel =
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "Fantasy Live Matchup",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description =
+                        "Live ESPN Fantasy Football matchup score"
+                    setShowBadge(true)
+                }
+
+            manager.createNotificationChannel(
+                channel
+            )
+        }
+    }
+
+    fun placeholderNotification():
+            android.app.Notification {
+
+        return NotificationCompat.Builder(
+            context,
+            CHANNEL_ID
+        )
+            .setSmallIcon(
+                com.keiranhaas.fantasymatchupnotifications.R.drawable.ic_stat_fantasy
+            )
+            .setContentTitle(
+                "Fantasy Matchup"
+            )
+            .setContentText(
+                "Starting live score tracking…"
+            )
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(
+                NotificationCompat.CATEGORY_PROGRESS
+            )
+            .setVisibility(
+                NotificationCompat.VISIBILITY_PUBLIC
+            )
+            .build()
+    }
+
+    fun buildNotification(
+        snapshot: FantasySnapshot
+    ): android.app.Notification {
+
+        val mainIntent =
+            Intent(
+                context,
+                MainActivity::class.java
+            )
+
+        val pendingIntent =
+            androidx.core.app.PendingIntentCompat
+                .getActivity(
+                    context,
+                    1,
+                    mainIntent,
+                    androidx.core.app.PendingIntentCompat.FLAG_IMMUTABLE
+                )
+
+        val stopIntent =
+            Intent(
+                context,
+                LiveScoreService::class.java
+            ).apply {
+                action =
+                    LiveScoreService.ACTION_STOP
+            }
+
+        val stopPendingIntent =
+            androidx.core.app.PendingIntentCompat
+                .getService(
+                    context,
+                    2,
+                    stopIntent,
+                    androidx.core.app.PendingIntentCompat.FLAG_IMMUTABLE
+                )
+
+        val scoreText =
+            "${formatScore(snapshot.myScore)}  •  " +
+                    "${formatScore(snapshot.opponentScore)}"
+
+        val detailText =
+            buildString {
+                append(
+                    "${snapshot.myTeamName}: " +
+                            formatScore(snapshot.myScore)
+                )
+
+                append("\n")
+
+                append(
+                    "${snapshot.opponentTeamName}: " +
+                            formatScore(snapshot.opponentScore)
+                )
+
+                append("\n\n")
+
+                append(
+                    "Projected: " +
+                            formatScore(snapshot.myProjectedScore) +
+                            " • " +
+                            formatScore(snapshot.opponentProjectedScore)
+                )
+
+                append("\n")
+
+                append(
+                    "Week ${snapshot.matchupPeriod}"
+                )
+            }
+
+        return NotificationCompat.Builder(
+            context,
+            CHANNEL_ID
+        )
+            .setSmallIcon(
+                R.drawable.ic_stat_fantasy
+            )
+            .setContentTitle(
+                "Fantasy Matchup"
+            )
+            .setContentText(
+                scoreText
+            )
+            .setSubText(
+                "Week ${snapshot.matchupPeriod} • " +
+                        snapshot.opponentTeamName
+            )
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(detailText)
+            )
+            .setContentIntent(
+                pendingIntent
+            )
+            .addAction(
+                R.drawable.ic_stat_fantasy,
+                "Stop",
+                stopPendingIntent
+            )
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(false)
+            .setCategory(
+                NotificationCompat.CATEGORY_PROGRESS
+            )
+            .setVisibility(
+                NotificationCompat.VISIBILITY_PUBLIC
+            )
+            .setShowWhen(false)
+            .setRequestPromotedOngoing(true)
+            .build()
+    }
+
+    fun show(
+        snapshot: FantasySnapshot
+    ) {
+        manager.notify(
+            NOTIFICATION_ID,
+            buildNotification(snapshot)
+        )
+    }
+
+    fun showError(
+        message: String
+    ) {
+        val notification =
+            NotificationCompat.Builder(
+                context,
+                CHANNEL_ID
+            )
+                .setSmallIcon(
+                    R.drawable.ic_stat_fantasy
+                )
+                .setContentTitle(
+                    "Fantasy Live Notifs"
+                )
+                .setContentText(
+                    message
+                )
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(
+                    NotificationCompat.VISIBILITY_PUBLIC
+                )
+                .build()
+
+        manager.notify(
+            NOTIFICATION_ID,
+            notification
+        )
+    }
+
+    fun cancel() {
+        manager.cancel(
+            NOTIFICATION_ID
+        )
+    }
+
+    private fun formatScore(
+        score: Double
+    ): String {
+        return if (
+            score % 1.0 == 0.0
+        ) {
+            score.toInt().toString()
+        } else {
+            "%.2f".format(score)
+        }
+    }
+}
