@@ -1,6 +1,5 @@
 package com.keiranhaas.fantasymatchupnotifications
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -11,16 +10,14 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.TypedValue
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 
 class DynamicIslandView(context: Context) : View(context) {
 
@@ -30,9 +27,6 @@ class DynamicIslandView(context: Context) : View(context) {
         private val TRAILING = Color.rgb(255, 69, 58)
         private val MUTED = Color.rgb(160, 160, 168)
     }
-
-    var onTapInside: (() -> Unit)? = null
-    var onTapOutside: (() -> Unit)? = null
 
     val compactRect = RectF()
     val expandedRect = RectF()
@@ -45,6 +39,8 @@ class DynamicIslandView(context: Context) : View(context) {
             invalidate()
         }
 
+    var collapsing = false
+
     var snapshot: FantasySnapshot? = null
         set(value) {
             field = value
@@ -52,12 +48,7 @@ class DynamicIslandView(context: Context) : View(context) {
             invalidate()
         }
 
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val currentRect = RectF()
-
-    private var downX = 0f
-    private var downY = 0f
-    private var downInside = false
 
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
@@ -77,7 +68,13 @@ class DynamicIslandView(context: Context) : View(context) {
 
     private val timeFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
 
+    private val maxCompactTextSize = compactPaint.textSize
+
     fun dp(value: Float): Float = value * resources.displayMetrics.density
+
+    fun setCompactHeight(height: Float) {
+        compactPaint.textSize = min(maxCompactTextSize, height * 0.42f)
+    }
 
     fun compactSideWidth(snapshot: FantasySnapshot): Float {
         val template = "888.88"
@@ -103,7 +100,11 @@ class DynamicIslandView(context: Context) : View(context) {
         val data = snapshot ?: return
 
         val compactAlpha = (1f - contentProgress / 0.35f).coerceIn(0f, 1f)
-        val expandedAlpha = ((contentProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        val expandedAlpha = if (collapsing) {
+            ((contentProgress - 0.8f) / 0.2f).coerceIn(0f, 1f)
+        } else {
+            ((contentProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        }
 
         canvas.save()
         canvas.clipRect(currentRect)
@@ -229,36 +230,6 @@ class DynamicIslandView(context: Context) : View(context) {
 
         statusPaint.textAlign = Paint.Align.CENTER
         drawText(canvas, statusText, r.centerX(), r.bottom - dp(16f), statusPaint, statusColor, alpha)
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_OUTSIDE -> onTapOutside?.invoke()
-
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                downInside = currentRect.contains(event.x, event.y)
-            }
-
-            MotionEvent.ACTION_UP -> {
-                if (hypot(event.x - downX, event.y - downY) <= touchSlop) {
-                    if (downInside) {
-                        performClick()
-                    } else {
-                        onTapOutside?.invoke()
-                    }
-                }
-            }
-        }
-        return true
-    }
-
-    override fun performClick(): Boolean {
-        super.performClick()
-        onTapInside?.invoke()
-        return true
     }
 
     private fun drawText(

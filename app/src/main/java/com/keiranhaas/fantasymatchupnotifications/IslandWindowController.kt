@@ -1,6 +1,8 @@
 package com.keiranhaas.fantasymatchupnotifications
 
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
@@ -8,11 +10,16 @@ import android.view.Choreographer
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -30,12 +37,15 @@ class IslandWindowController(
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private val displayManager = service.getSystemService(DisplayManager::class.java)
 
-    private val view = DynamicIslandView(service).apply {
+    private val islandView = DynamicIslandView(service)
+
+    private val touchView = TouchView(service).apply {
         onTapInside = { toggle() }
         onTapOutside = { collapse() }
     }
 
-    private var params: WindowManager.LayoutParams? = null
+    private var drawParams: WindowManager.LayoutParams? = null
+    private var touchParams: WindowManager.LayoutParams? = null
     private var attached = false
 
     private var value = 0f
@@ -52,39 +62,46 @@ class IslandWindowController(
     }
 
     fun show(snapshot: FantasySnapshot) {
-        view.snapshot = snapshot
+        islandView.snapshot = snapshot
+        touchView.contentDescription = islandView.contentDescription
         updateGeometry(snapshot)
 
         if (!attached) {
             attach()
         } else {
-            applyWindowBounds()
+            applyDrawBounds()
+            applyTouchBounds()
         }
     }
 
     fun hide() {
         cancelFrames()
-        value = 0f
-        velocity = 0f
-        target = 0f
-        view.progress = 0f
+        resetSpring()
 
         if (attached) {
-            runCatching { windowManager.removeView(view) }
+            runCatching { windowManager.removeView(touchView) }
+            runCatching { windowManager.removeView(islandView) }
             attached = false
         }
-        params = null
+        drawParams = null
+        touchParams = null
     }
 
     fun onConfigurationChanged() {
-        val snapshot = view.snapshot ?: return
+        val snapshot = islandView.snapshot ?: return
         cancelFrames()
+        resetSpring()
+        updateGeometry(snapshot)
+        applyDrawBounds()
+        applyTouchBounds()
+    }
+
+    private fun resetSpring() {
         value = 0f
         velocity = 0f
         target = 0f
-        view.progress = 0f
-        updateGeometry(snapshot)
-        applyWindowBounds()
+        islandView.collapsing = false
+        islandView.progress = 0f
     }
 
     private fun toggle() {
@@ -94,25 +111,27 @@ class IslandWindowController(
     private fun expand() {
         if (!attached || target == 1f) return
         target = 1f
-        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        applyWindowBounds()
+        islandView.collapsing = false
+        touchView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        applyTouchBounds()
         startFrames()
     }
 
     private fun collapse() {
         if (!attached || target == 0f) return
         target = 0f
+        islandView.collapsing = true
+        applyTouchBounds()
         startFrames()
     }
 
-    private fun attach() {
-        val layoutParams = WindowManager.LayoutParams(
+    private fun baseParams(flags: Int): WindowManager.LayoutParams {
+        return WindowManager.LayoutParams(
             1,
             1,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+            flags or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -122,111 +141,164 @@ class IslandWindowController(
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             fitInsetsTypes = 0
+        }
+    }
+
+    private fun attach() {
+        val draw = baseParams(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE).apply {
             title = "FantasyLiveNotifsIsland"
         }
+        val touch = baseParams(
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        ).apply {
+            title = "FantasyLiveNotifsIslandTouch"
+        }
 
-        params = layoutParams
-        setBounds(layoutParams, currentWindowRect())
+        drawParams = draw
+        touchParams = touch
+        setBounds(draw, drawWindowRect())
+        setBounds(touch, touchWindowRect())
 
         try {
-            windowManager.addView(view, layoutParams)
+            windowManager.addView(islandView, draw)
+            windowManager.addView(touchView, touch)
             attached = true
         } catch (_: Exception) {
+            runCatching { windowManager.removeView(touchView) }
+            runCatching { windowManager.removeView(islandView) }
             attached = false
-            params = null
+            drawParams = null
+            touchParams = null
         }
     }
 
-    private fun applyWindowBounds() {
-        val layoutParams = params ?: return
+    private fun applyDrawBounds() {
+        val params = drawParams ?: return
         if (!attached) return
-
-        val before = intArrayOf(layoutParams.x, layoutParams.y, layoutParams.width, layoutParams.height)
-        setBounds(layoutParams, currentWindowRect())
-        val after = intArrayOf(layoutParams.x, layoutParams.y, layoutParams.width, layoutParams.height)
-
-        if (!before.contentEquals(after)) {
-            runCatching { windowManager.updateViewLayout(view, layoutParams) }
+        if (setBounds(params, drawWindowRect())) {
+            runCatching { windowManager.updateViewLayout(islandView, params) }
         }
-        view.invalidate()
+        islandView.invalidate()
     }
 
-    private fun currentWindowRect(): RectF {
-        val margin = view.dp(2f)
-        val rect = RectF(view.compactRect)
+    private fun applyTouchBounds() {
+        val params = touchParams ?: return
+        if (!attached) return
+        if (setBounds(params, touchWindowRect())) {
+            runCatching { windowManager.updateViewLayout(touchView, params) }
+        }
+    }
 
-        if (target > 0f || value > 0.001f) {
-            rect.union(view.expandedRect)
-            rect.inset(-view.dp(12f), -view.dp(12f))
+    private fun drawWindowRect(): RectF {
+        return RectF(
+            0f,
+            0f,
+            screenWidth(),
+            islandView.expandedRect.bottom + islandView.dp(16f)
+        )
+    }
+
+    private fun touchWindowRect(): RectF {
+        return if (target > 0f) {
+            RectF(islandView.expandedRect)
         } else {
-            rect.inset(-margin, -margin)
+            RectF(islandView.compactRect).apply {
+                inset(-islandView.dp(4f), -islandView.dp(4f))
+            }
         }
-
-        return rect
     }
 
-    private fun setBounds(layoutParams: WindowManager.LayoutParams, rect: RectF) {
-        val left = floor(rect.left).toInt()
+    private fun setBounds(params: WindowManager.LayoutParams, rect: RectF): Boolean {
+        val left = max(0, floor(rect.left).toInt())
         val top = max(0, floor(rect.top).toInt())
-        val right = ceil(rect.right).toInt()
-        val bottom = ceil(rect.bottom).toInt()
+        val width = max(1, ceil(rect.right).toInt() - left)
+        val height = max(1, ceil(rect.bottom).toInt() - top)
 
-        layoutParams.x = left
-        layoutParams.y = top
-        layoutParams.width = max(1, right - left)
-        layoutParams.height = max(1, bottom - top)
+        val changed = params.x != left || params.y != top ||
+                params.width != width || params.height != height
 
-        view.windowOrigin.set(left.toFloat(), top.toFloat())
+        params.x = left
+        params.y = top
+        params.width = width
+        params.height = height
+        return changed
     }
 
-    private fun updateGeometry(snapshot: FantasySnapshot) {
-        val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
-        val screenWidth = runCatching {
+    private fun screenWidth(): Float {
+        return runCatching {
             windowManager.maximumWindowMetrics.bounds.width().toFloat()
         }.getOrElse {
             service.resources.displayMetrics.widthPixels.toFloat()
         }
+    }
+
+    @SuppressLint("DiscouragedApi", "InternalInsetResource")
+    private fun statusBarHeight(): Float {
+        val fromInsets = runCatching {
+            windowManager.maximumWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())
+                .top
+        }.getOrDefault(0)
+
+        if (fromInsets > 0) return fromInsets.toFloat()
+
+        val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id != 0) {
+            service.resources.getDimensionPixelSize(id).toFloat()
+        } else {
+            islandView.dp(24f)
+        }
+    }
+
+    private fun updateGeometry(snapshot: FantasySnapshot) {
+        val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        val screenWidth = screenWidth()
+        val statusBar = statusBarHeight()
 
         val hole = display?.cutout?.boundingRectTop
             ?.takeIf { !it.isEmpty }
             ?.let { RectF(it) }
 
-        val edge = view.dp(8f)
-        val holeHeight = hole?.height() ?: 0f
-        val compactHeight = max(view.dp(34f), holeHeight + view.dp(10f))
+        val edge = islandView.dp(8f)
+        val verticalGap = islandView.dp(2f)
+        val compactHeight = max(islandView.dp(20f), statusBar - verticalGap * 2f)
         val centerX = hole?.centerX() ?: (screenWidth / 2f)
-        val centerY = hole?.centerY() ?: (view.dp(6f) + compactHeight / 2f)
 
-        val gap = (hole?.width() ?: view.dp(12f)) + view.dp(10f)
+        islandView.setCompactHeight(compactHeight)
+
+        val holeWidth = hole?.width()?.coerceAtMost(compactHeight) ?: islandView.dp(12f)
+        val gap = holeWidth + islandView.dp(10f)
         val compactWidth = min(
-            gap + view.compactSideWidth(snapshot) * 2f,
+            gap + islandView.compactSideWidth(snapshot) * 2f,
             screenWidth - edge * 2f
         )
 
-        val compactTop = max(view.dp(2f), centerY - compactHeight / 2f)
+        val compactTop = verticalGap
         val compactLeft = (centerX - compactWidth / 2f)
             .coerceIn(edge, screenWidth - edge - compactWidth)
 
-        view.compactRect.set(
+        islandView.compactRect.set(
             compactLeft,
             compactTop,
             compactLeft + compactWidth,
             compactTop + compactHeight
         )
 
-        val expandedWidth = min(screenWidth - edge * 2f, view.dp(420f))
-        val expandedHeight = compactHeight + view.dp(124f)
+        val expandedWidth = min(screenWidth - edge * 2f, islandView.dp(420f))
+        val expandedHeight = compactHeight + islandView.dp(124f)
         val expandedLeft = (centerX - expandedWidth / 2f)
             .coerceIn(edge, screenWidth - edge - expandedWidth)
 
-        view.expandedRect.set(
+        islandView.expandedRect.set(
             expandedLeft,
             compactTop,
             expandedLeft + expandedWidth,
             compactTop + expandedHeight
         )
 
-        view.cutoutRect = hole
+        islandView.windowOrigin.set(0f, 0f)
+        islandView.cutoutRect = hole
     }
 
     private fun startFrames() {
@@ -259,20 +331,54 @@ class IslandWindowController(
             value += velocity * h
         }
 
-        val settled = abs(value - target) < 0.001f && abs(velocity) < 0.01f
-
-        if (settled) {
+        if (abs(value - target) < 0.001f && abs(velocity) < 0.01f) {
             value = target
             velocity = 0f
-            view.progress = value
-            if (target == 0f) {
-                applyWindowBounds()
-            }
+            islandView.progress = value
             return
         }
 
-        view.progress = value
+        islandView.progress = value
         frameScheduled = true
         Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private class TouchView(context: Context) : View(context) {
+
+        var onTapInside: (() -> Unit)? = null
+        var onTapOutside: (() -> Unit)? = null
+
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+
+        init {
+            isClickable = true
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_OUTSIDE -> onTapOutside?.invoke()
+
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    if (hypot(event.x - downX, event.y - downY) <= touchSlop) {
+                        performClick()
+                    }
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            onTapInside?.invoke()
+            return true
+        }
     }
 }
