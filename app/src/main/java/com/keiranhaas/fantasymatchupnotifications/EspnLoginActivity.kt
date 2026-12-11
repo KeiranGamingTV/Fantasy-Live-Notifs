@@ -24,21 +24,13 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
-import org.json.JSONArray
-import org.json.JSONObject
-import org.json.JSONTokener
 
 class EspnLoginActivity : Activity() {
 
     companion object {
-        const val EXTRA_CONNECTED = "connected"
-        const val EXTRA_LEAGUES = "leagues"
         const val EXTRA_ERROR = "error"
-        const val EXTRA_DISCOVERY_ONLY = "discovery_only"
 
-        private const val LOGIN_URL = "https://www.espn.com/fantasy/football"
-        private const val FANTASY_HOME_URL = "https://www.espn.com/fantasy/football/"
-        private const val COOKIE_URL = "https://www.espn.com/"
+        private const val START_URL = "https://www.espn.com/fantasy/football/"
         private const val SESSION_POLL_MS = 1_500L
 
         private val COOKIE_SOURCES = listOf(
@@ -61,8 +53,6 @@ class EspnLoginActivity : Activity() {
         )
     }
 
-    private enum class Stage { SIGN_IN, DISCOVERING, FINISHING }
-
     private lateinit var webView: WebView
     private lateinit var statusText: TextView
     private lateinit var actionButton: Button
@@ -70,17 +60,14 @@ class EspnLoginActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private var stage = Stage.SIGN_IN
-    private var discoveryStarted = false
+    private var finishing = false
     private var mainFrameFailed = false
     private var webDataCleared = false
     private var lastUpgradedUrl: String? = null
-    private var fantasyBounceDone = false
-    private val navigationLog = mutableListOf<String>()
 
     private val sessionWatcher = object : Runnable {
         override fun run() {
-            if (stage != Stage.SIGN_IN || isFinishing) return
+            if (finishing || isFinishing) return
             if (!captureSession(userInitiated = false)) {
                 handler.postDelayed(this, SESSION_POLL_MS)
             }
@@ -165,26 +152,10 @@ class EspnLoginActivity : Activity() {
         )
 
         setContentView(root)
-
-        val storedSession =
-            if (intent.getBooleanExtra(EXTRA_DISCOVERY_ONLY, false)) {
-                sessionStore.getSession()
-            } else {
-                null
-            }
-
-        if (storedSession != null) {
-            openFantasyWithSession(storedSession)
-        } else {
-            startSignIn()
-        }
+        startSignIn()
     }
 
     private fun startSignIn() {
-        stage = Stage.SIGN_IN
-        discoveryStarted = false
-        fantasyBounceDone = true
-        navigationLog.clear()
         showSignInStatus()
 
         val cookies = CookieManager.getInstance()
@@ -192,31 +163,14 @@ class EspnLoginActivity : Activity() {
             cookies.flush()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                webView.loadUrl(LOGIN_URL)
+                webView.loadUrl(START_URL)
                 handler.postDelayed(sessionWatcher, SESSION_POLL_MS)
             }
         }
     }
 
-    private fun openFantasyWithSession(session: EspnSession) {
-        stage = Stage.DISCOVERING
-        discoveryStarted = false
-        showStatus("Opening your ESPN Fantasy leagues…")
-
-        val cookies = CookieManager.getInstance()
-        cookies.removeAllCookies {
-            cookies.setCookie(COOKIE_URL, "SWID=${session.swid}; Domain=.espn.com; Path=/; Secure")
-            cookies.setCookie(COOKIE_URL, "espn_s2=${session.espnS2}; Domain=.espn.com; Path=/; Secure")
-            cookies.flush()
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                webView.loadUrl(FANTASY_HOME_URL)
-            }
-        }
-    }
-
     private fun captureSession(userInitiated: Boolean): Boolean {
-        if (stage != Stage.SIGN_IN) return true
+        if (finishing) return true
 
         val cookieManager = CookieManager.getInstance()
         val allCookies = COOKIE_SOURCES
@@ -229,9 +183,7 @@ class EspnLoginActivity : Activity() {
         if (espnS2 == null || swid == null) {
             if (userInitiated) {
                 statusText.text =
-                    "espn_s2: ${if (espnS2 != null) "found" else "missing"}, " +
-                            "SWID: ${if (swid != null) "found" else "missing"}\n" +
-                            navigationLog.joinToString("\n").ifEmpty { "(no navigation recorded)" }
+                    "ESPN hasn't signed you in yet. Tap the profile icon, choose Log In, and finish signing in."
             }
             return false
         }
@@ -243,101 +195,9 @@ class EspnLoginActivity : Activity() {
             return true
         }
 
-        stage = Stage.DISCOVERING
-        discoveryStarted = false
-        showStatus("Opening your ESPN Fantasy leagues…")
-        webView.loadUrl(FANTASY_HOME_URL)
-        return true
-    }
-
-    private fun discoverLeagues() {
-        val script = """
-            (function() {
-                const result = [];
-                const seen = new Set();
-                const add = (href) => {
-                    try {
-                        const u = new URL(href, window.location.href);
-                        if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'fantasy.espn.com') return;
-                        const leagueId = u.searchParams.get('leagueId');
-                        if (!leagueId || !/^[0-9]+$/.test(leagueId)) return;
-                        const seasonId = u.searchParams.get('seasonId') || String(new Date().getFullYear());
-                        if (!/^[0-9]{4}$/.test(seasonId)) return;
-                        const key = seasonId + ':' + leagueId;
-                        if (!seen.has(key)) {
-                            seen.add(key);
-                            result.push({leagueId: leagueId, season: seasonId});
-                        }
-                    } catch (_) {}
-                };
-                add(window.location.href);
-                document.querySelectorAll('a[href]').forEach(a => add(a.href));
-                return JSON.stringify(result.slice(0, 25));
-            })();
-        """.trimIndent()
-
-        webView.evaluateJavascript(script) { rawResult ->
-            if (stage != Stage.DISCOVERING) return@evaluateJavascript
-
-            val candidates = parseCandidates(rawResult)
-
-            if (candidates.isEmpty()) {
-                showStatus(
-                    "No Fantasy Football leagues were found on this page. Open your league in ESPN, then tap Try Again.",
-                    "Try Again"
-                ) {
-                    discoveryStarted = true
-                    showStatus("Finding your Fantasy league…")
-                    discoverLeagues()
-                }
-                return@evaluateJavascript
-            }
-
-            finishWithCandidates(candidates)
-        }
-    }
-
-    private fun parseCandidates(rawResult: String?): List<EspnLeagueCandidate> {
-        return runCatching {
-            val decoded = JSONTokener(rawResult ?: return@runCatching emptyList())
-                .nextValue() as? String
-                ?: return@runCatching emptyList()
-
-            val array = JSONArray(decoded)
-
-            buildList {
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    val leagueId = item.optString("leagueId").toLongOrNull() ?: continue
-                    val season = item.optString("season").toIntOrNull() ?: continue
-                    if (leagueId > 0 && season in 2020..2100) {
-                        add(EspnLeagueCandidate(leagueId, season))
-                    }
-                }
-            }.distinctBy { "${it.season}:${it.leagueId}" }
-        }.getOrElse { emptyList() }
-    }
-
-    private fun finishWithCandidates(candidates: List<EspnLeagueCandidate>) {
-        val encoded = JSONArray().apply {
-            candidates.forEach { candidate ->
-                put(
-                    JSONObject().apply {
-                        put("leagueId", candidate.leagueId)
-                        put("season", candidate.season)
-                    }
-                )
-            }
-        }.toString()
-
-        setResult(
-            RESULT_OK,
-            Intent()
-                .putExtra(EXTRA_CONNECTED, true)
-                .putExtra(EXTRA_LEAGUES, encoded)
-        )
-
+        setResult(RESULT_OK)
         cleanupAndFinish()
+        return true
     }
 
     private fun finishWithError(message: String) {
@@ -346,8 +206,9 @@ class EspnLoginActivity : Activity() {
     }
 
     private fun cleanupAndFinish() {
-        stage = Stage.FINISHING
+        finishing = true
         handler.removeCallbacksAndMessages(null)
+        showStatus("Signed in. Finishing up…")
         clearWebData { finish() }
     }
 
@@ -374,7 +235,7 @@ class EspnLoginActivity : Activity() {
 
     private fun showSignInStatus() {
         showStatus(
-            "Sign in to ESPN. This screen continues automatically once you're signed in.",
+            "Tap the profile icon at the top of ESPN Fantasy, choose Log In, and sign in. This screen closes automatically once you're signed in.",
             "Continue"
         ) {
             captureSession(userInitiated = true)
@@ -423,57 +284,6 @@ class EspnLoginActivity : Activity() {
             ?.takeIf { it.isNotBlank() }
     }
 
-    private fun isFantasyPage(uri: Uri): Boolean {
-        val host = uri.host?.lowercase() ?: return false
-        return host == "fantasy.espn.com" ||
-                ((host == "www.espn.com" || host == "espn.com") &&
-                        uri.path?.startsWith("/fantasy") == true)
-    }
-
-    private fun describeOneIdCookie(cookieHeader: String): String {
-        val raw = findCookie(cookieHeader, "ESPN-ONESITE.WEB-PROD.api") ?: return "absent"
-        val decoded = runCatching { Uri.decode(raw) }.getOrDefault(raw)
-        val parts = decoded.split('.')
-
-        val texts = listOfNotNull(
-            decoded,
-            runCatching {
-                String(android.util.Base64.decode(decoded, android.util.Base64.DEFAULT))
-            }.getOrNull(),
-            if (parts.size == 3) {
-                runCatching {
-                    String(android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE))
-                }.getOrNull()
-            } else {
-                null
-            }
-        )
-
-        for (text in texts) {
-            val json = runCatching { JSONObject(text) }.getOrNull() ?: continue
-            return describeKeys(json, depth = 0)
-        }
-
-        return "not JSON (${raw.length} chars, ${parts.size - 1} dots)"
-    }
-
-    private fun describeKeys(json: JSONObject, depth: Int): String {
-        return json.keys().asSequence().map { key ->
-            val child = json.optJSONObject(key)
-            if (child != null && depth < 1) "$key{${describeKeys(child, depth + 1)}}" else key
-        }.joinToString(", ")
-    }
-
-    private fun logNavigation(tag: String, uri: Uri) {
-        val entry = "$tag ${uri.scheme}://${uri.host.orEmpty()}${uri.path.orEmpty()}"
-        if (navigationLog.lastOrNull() != entry) {
-            navigationLog += entry
-        }
-        if (navigationLog.size > 25) {
-            navigationLog.removeAt(0)
-        }
-    }
-
     private inner class LoginWebViewClient : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(
@@ -481,7 +291,6 @@ class EspnLoginActivity : Activity() {
             request: WebResourceRequest
         ): Boolean {
             val uri = request.url
-            val frameTag = if (request.isForMainFrame) "" else "-FRAME"
 
             if (isAllowedUri(uri, request.isForMainFrame)) return false
 
@@ -491,15 +300,12 @@ class EspnLoginActivity : Activity() {
 
                 if (isAllowedUri(secure, isMainFrame = true) && secureUrl != lastUpgradedUrl) {
                     lastUpgradedUrl = secureUrl
-                    logNavigation("UPGRADED", uri)
                     view.loadUrl(secureUrl)
                     return true
                 }
             }
 
-            logNavigation("BLOCKED$frameTag", uri)
-
-            if (request.isForMainFrame && stage != Stage.FINISHING) {
+            if (request.isForMainFrame && !finishing) {
                 statusText.text =
                     "Blocked a page outside ESPN sign-in (${uri.scheme}://${uri.host.orEmpty()})."
             }
@@ -513,44 +319,10 @@ class EspnLoginActivity : Activity() {
         override fun onPageFinished(view: WebView, url: String?) {
             lastUpgradedUrl = null
 
-            if (stage == Stage.FINISHING || mainFrameFailed || url.isNullOrBlank()) return
+            if (finishing || mainFrameFailed) return
 
-            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
-            logNavigation("PAGE", uri)
-            val host = uri.host?.lowercase()
-
-            when (stage) {
-                Stage.SIGN_IN -> {
-                    if (captureSession(userInitiated = false)) return
-
-                    val onEspn = host != null && (host == "espn.com" || host.endsWith(".espn.com"))
-                    val leftLoginPage = onEspn && uri.path?.startsWith("/login") != true
-
-                    if (leftLoginPage && !fantasyBounceDone) {
-                        fantasyBounceDone = true
-                        showStatus("Finishing sign-in on ESPN Fantasy…")
-                        view.loadUrl(FANTASY_HOME_URL)
-                    } else if (fantasyBounceDone && isFantasyPage(uri)) {
-                        showStatus(
-                            "Tap the profile icon at the top of ESPN Fantasy and choose Log In. This screen continues automatically.",
-                            "Continue"
-                        ) {
-                            captureSession(userInitiated = true)
-                        }
-                    } else {
-                        showSignInStatus()
-                    }
-                }
-
-                Stage.DISCOVERING -> {
-                    if (isFantasyPage(uri) && !discoveryStarted) {
-                        discoveryStarted = true
-                        showStatus("Finding your Fantasy league…")
-                        discoverLeagues()
-                    }
-                }
-
-                Stage.FINISHING -> Unit
+            if (!captureSession(userInitiated = false)) {
+                showSignInStatus()
             }
         }
 
@@ -559,7 +331,7 @@ class EspnLoginActivity : Activity() {
             request: WebResourceRequest,
             error: WebResourceError
         ) {
-            if (!request.isForMainFrame || stage == Stage.FINISHING) return
+            if (!request.isForMainFrame || finishing) return
 
             mainFrameFailed = true
             showStatus("Couldn't load ESPN. Check your connection and try again.", "Retry") {

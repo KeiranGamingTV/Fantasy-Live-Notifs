@@ -46,7 +46,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 import com.keiranhaas.fantasymatchupnotifications.ui.theme.FantasyLiveNotifsTheme
-import org.json.JSONArray
 
 class MainActivity : ComponentActivity() {
 
@@ -79,17 +78,11 @@ private fun FantasyLiveNotifsApp(
     val loginLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val data = result.data
-
-        if (result.resultCode != Activity.RESULT_OK) {
-            data?.getStringExtra(EspnLoginActivity.EXTRA_ERROR)?.let(viewModel::reportError)
-            return@rememberLauncherForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.discoverLeagues()
+        } else {
+            result.data?.getStringExtra(EspnLoginActivity.EXTRA_ERROR)?.let(viewModel::reportError)
         }
-
-        val encoded = data?.getStringExtra(EspnLoginActivity.EXTRA_LEAGUES)
-            ?: return@rememberLauncherForActivityResult
-
-        viewModel.discoverAndConnect(parseCandidates(encoded))
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -129,12 +122,7 @@ private fun FantasyLiveNotifsApp(
             } else if (snapshot == null && leagueOptions.isEmpty()) {
                 LeagueDiscoveryCard(
                     loading = loading,
-                    onFindLeague = {
-                        loginLauncher.launch(
-                            Intent(context, EspnLoginActivity::class.java)
-                                .putExtra(EspnLoginActivity.EXTRA_DISCOVERY_ONLY, true)
-                        )
-                    }
+                    onFindLeague = { viewModel.discoverLeagues() }
                 )
             } else {
                 if (leagueOptions.isNotEmpty()) {
@@ -408,22 +396,6 @@ private fun MatchupCard(snapshot: FantasySnapshot) {
             }
         }
     }
-}
-
-private fun parseCandidates(encoded: String): List<EspnLeagueCandidate> {
-    return runCatching {
-        val array = JSONArray(encoded)
-        buildList {
-            for (i in 0 until array.length()) {
-                val item = array.optJSONObject(i) ?: continue
-                val leagueId = item.optLong("leagueId", 0L)
-                val season = item.optInt("season", 0)
-                if (leagueId > 0 && season in 2020..2100) {
-                    add(EspnLeagueCandidate(leagueId, season))
-                }
-            }
-        }.distinctBy { "${it.season}:${it.leagueId}" }
-    }.getOrElse { emptyList() }
 }
 
 private fun formatScore(score: Double): String {

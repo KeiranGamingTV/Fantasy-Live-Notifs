@@ -36,6 +36,54 @@ class FantasyRepository(
         )
     }
 
+    fun discoverLeagueCandidates(): List<EspnLeagueCandidate> {
+        val profile = api.getFanProfile()
+        val preferences = profile.optJSONArray("preferences") ?: return emptyList()
+        val latestSeasonByLeague = linkedMapOf<Long, Int>()
+
+        for (index in 0 until preferences.length()) {
+            val entry = preferences.optJSONObject(index)
+                ?.optJSONObject("metaData")
+                ?.optJSONObject("entry")
+                ?: continue
+
+            if (!isFootballEntry(entry)) continue
+
+            val season = entry.optInt("seasonId", 0)
+            if (season !in 2018..2100) continue
+
+            val groups = entry.optJSONArray("groups") ?: continue
+
+            for (groupIndex in 0 until groups.length()) {
+                val leagueId = groups.optJSONObject(groupIndex)
+                    ?.optLong("groupId", 0L)
+                    ?: 0L
+
+                if (leagueId <= 0L) continue
+
+                val known = latestSeasonByLeague[leagueId]
+                if (known == null || season > known) {
+                    latestSeasonByLeague[leagueId] = season
+                }
+            }
+        }
+
+        return latestSeasonByLeague.entries
+            .take(15)
+            .map { EspnLeagueCandidate(leagueId = it.key, season = it.value) }
+    }
+
+    private fun isFootballEntry(entry: JSONObject): Boolean {
+        val abbrev = entry.optString("abbrev", "")
+        val gameId = entry.optInt("gameId", -1)
+
+        return when {
+            abbrev.isNotBlank() -> abbrev.equals("FFL", ignoreCase = true)
+            gameId != -1 -> gameId == 1
+            else -> true
+        }
+    }
+
     fun fetchSnapshot(
         season: Int,
         leagueId: Long,

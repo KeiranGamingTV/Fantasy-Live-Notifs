@@ -13,6 +13,10 @@ import kotlinx.coroutines.withContext
 
 class FantasyViewModel(application: Application) : AndroidViewModel(application) {
 
+    companion object {
+        private const val MAX_CANDIDATES = 15
+    }
+
     private val sessionStore = SecureSessionStore(application)
     private val prefs = AppPrefs(application)
     private val repository = FantasyRepository(
@@ -32,19 +36,13 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
     private val _leagueOptions = MutableStateFlow<List<FantasyLeagueOption>>(emptyList())
     val leagueOptions: StateFlow<List<FantasyLeagueOption>> = _leagueOptions.asStateFlow()
 
-    init {
-        refresh()
-    }
-
     fun isEspnConnected(): Boolean = sessionStore.isConnected()
 
-    fun currentLeagueId(): Long? = prefs.leagueId
+    fun discoverLeagues() {
+        if (_loading.value) return
 
-    fun currentSeason(): Int? = prefs.season
-
-    fun discoverAndConnect(candidates: List<EspnLeagueCandidate>) {
-        if (candidates.isEmpty()) {
-            _error.value = "No ESPN Fantasy leagues were detected."
+        if (!sessionStore.isConnected()) {
+            _error.value = "Connect ESPN first."
             return
         }
 
@@ -55,32 +53,22 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
 
             try {
                 val options = withContext(Dispatchers.IO) {
-                    candidates
-                        .distinctBy { "${it.season}:${it.leagueId}" }
-                        .mapNotNull { candidate ->
-                            runCatching {
-                                repository.resolveLeague(candidate)
-                            }.getOrNull()
-                        }
+                    resolveCandidates(repository.discoverLeagueCandidates())
                 }
 
                 when {
                     options.isEmpty() -> {
                         _error.value =
-                            "None of the detected ESPN leagues belong to your account."
+                            "No ESPN Fantasy Football leagues were found for this account. " +
+                                    "If you just joined a league, wait a minute and tap Find My League again."
                     }
 
-                    options.size == 1 -> {
-                        selectLeague(options.first())
-                    }
+                    options.size == 1 -> loadLeague(options.first())
 
-                    else -> {
-                        _leagueOptions.value = options
-                    }
+                    else -> _leagueOptions.value = options
                 }
             } catch (exception: Exception) {
-                _error.value = exception.message
-                    ?: "Unable to find your ESPN Fantasy league."
+                handleFailure(exception, "Couldn't load your ESPN Fantasy leagues.")
             } finally {
                 _loading.value = false
             }
@@ -88,53 +76,16 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectLeague(option: FantasyLeagueOption) {
+        if (_loading.value) return
+
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
 
             try {
-                val snapshot = withContext(Dispatchers.IO) {
-                    repository.fetchSnapshot(
-                        season = option.season,
-                        leagueId = option.leagueId,
-                        preferredTeamId = option.teamId
-                    )
-                }
-
-                prefs.leagueId = option.leagueId
-                prefs.season = option.season
-                prefs.teamId = option.teamId
-                _snapshot.value = snapshot
-                _leagueOptions.value = emptyList()
+                loadLeague(option)
             } catch (exception: Exception) {
-                _error.value = exception.message
-                    ?: "Unable to load the selected league."
-            } finally {
-                _loading.value = false
-            }
-        }
-    }
-
-    fun connectLeague(leagueId: Long, season: Int) {
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
-
-            try {
-                val snapshot = withContext(Dispatchers.IO) {
-                    repository.fetchSnapshot(
-                        season = season,
-                        leagueId = leagueId
-                    )
-                }
-
-                prefs.leagueId = leagueId
-                prefs.season = season
-                prefs.teamId = snapshot.myTeamId
-                _snapshot.value = snapshot
-            } catch (exception: Exception) {
-                _error.value = exception.message
-                    ?: "Unable to connect to the league."
+                handleFailure(exception, "Couldn't load the selected league.")
             } finally {
                 _loading.value = false
             }
@@ -145,6 +96,8 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
         val leagueId = prefs.leagueId ?: return
         val season = prefs.season ?: return
         val teamId = prefs.teamId
+
+        if (_loading.value) return
 
         viewModelScope.launch {
             _loading.value = true
@@ -159,8 +112,7 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (exception: Exception) {
-                _error.value = exception.message
-                    ?: "Unable to refresh matchup."
+                handleFailure(exception, "Couldn't refresh your matchup.")
             } finally {
                 _loading.value = false
             }
@@ -181,5 +133,52 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
 
     fun reportError(message: String) {
         _error.value = message
+    }
+
+    private suspend fun loadLeague(option: FantasyLeagueOption) {
+        val snapshot = withContext(Dispatchers.IO) {
+            repository.fetchSnapshot(
+                season = option.season,
+                leagueId = option.leagueId,
+                preferredTeamId = option.teamId
+            )
+        }
+
+        prefs.leagueId = option.leagueId
+        prefs.season = option.season
+        prefs.teamId = option.teamId
+        _snapshot.value = snapshot
+        _leagueOptions.value = emptyList()
+    }
+
+    private fun resolveCandidates(
+        candidates: List<EspnLeagueCandidate>
+    ): List<FantasyLeagueOption> {
+        return candidates
+            .distinctBy { "${it.season}:${it.leagueId}" }
+            .take(MAX_CANDIDATES)
+            .mapNotNull { candidate ->
+                runCatching { repository.resolveLeague(candidate) }.getOrNull()
+            }
+    }
+
+    private fun handleFailure(exception: Exception, fallback: String) {
+        when {
+            exception is EspnApiException && exception.isAuthFailure -> {
+                sessionStore.clear()
+                prefs.clearLeague()
+                _snapshot.value = null
+                _leagueOptions.value = emptyList()
+                _error.value = "Your ESPN sign-in has expired. Tap Connect ESPN to sign in again."
+            }
+
+            exception is EspnNetworkException -> {
+                _error.value = "$fallback Check your internet connection and try again."
+            }
+
+            else -> {
+                _error.value = exception.message?.let { "$fallback $it" } ?: fallback
+            }
+        }
     }
 }
