@@ -173,7 +173,8 @@ class FantasyRepository(
                 winner = "UNDECIDED",
                 state = if (seasonActive) MatchupState.NO_MATCHUP else MatchupState.SEASON_OVER,
                 bracket = if (inPlayoffs) BracketType.PLAYOFFS else BracketType.REGULAR,
-                playoffRound = playoffRound
+                playoffRound = playoffRound,
+                myLogoUrl = myTeam.optString("logo", "")
             )
         }
 
@@ -234,7 +235,9 @@ class FantasyRepository(
             state = state,
             result = result,
             bracket = bracket,
-            playoffRound = playoffRound
+            playoffRound = playoffRound,
+            myLogoUrl = myTeam.optString("logo", ""),
+            opponentLogoUrl = opponentTeam?.optString("logo", "") ?: ""
         )
     }
 
