@@ -104,6 +104,7 @@ class DynamicIslandView(context: Context) : View(context) {
     private val logoMatrix = Matrix()
 
     private val letterPaint = textPaint(14f, Color.WHITE, bold = true)
+    private val namePaint = textPaint(14f, Color.WHITE, bold = true)
     private val compactPaint = textPaint(13f, Color.WHITE, bold = true)
     private val smallPaint = textPaint(12f, MUTED, bold = false)
     private val scorePaint = textPaint(34f, Color.WHITE, bold = true)
@@ -287,6 +288,11 @@ class DynamicIslandView(context: Context) : View(context) {
         val logoCy = rowTop + logoRadius
 
         drawLogo(canvas, myLogo, myShader, data.myTeamAbbrev, leftX + logoRadius, logoCy, logoRadius, alpha)
+        val nameBaseline = rowTop + logoSize + dp(18f)
+        val nameWidth = (r.width() - padX * 2f - dp(16f)) / 2f
+
+        namePaint.textAlign = Paint.Align.LEFT
+        drawText(canvas, ellipsize(data.myTeamName, namePaint, nameWidth), leftX, nameBaseline, namePaint, ACCENT, alpha)
 
         if (!data.hasOpponent) {
             messagePaint.textAlign = Paint.Align.LEFT
@@ -303,6 +309,8 @@ class DynamicIslandView(context: Context) : View(context) {
         }
 
         drawLogo(canvas, opponentLogo, opponentShader, data.opponentTeamAbbrev, rightX - logoRadius, logoCy, logoRadius, alpha)
+        namePaint.textAlign = Paint.Align.RIGHT
+        drawText(canvas, ellipsize(data.opponentTeamName, namePaint, nameWidth), rightX, nameBaseline, namePaint, Color.WHITE, alpha)
 
         val available = (r.width() - padX * 2f - (logoSize + gap) * 2f - dp(12f)) / 2f
         val widest = max(
