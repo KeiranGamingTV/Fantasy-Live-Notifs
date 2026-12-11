@@ -2,19 +2,27 @@ package com.keiranhaas.fantasymatchupnotifications
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.SafeBrowsingResponse
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
-import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -24,98 +32,84 @@ class EspnLoginActivity : Activity() {
     companion object {
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_LEAGUES = "leagues"
+        const val EXTRA_ERROR = "error"
+        const val EXTRA_DISCOVERY_ONLY = "discovery_only"
 
         private const val LOGIN_URL = "https://www.espn.com/login"
         private const val FANTASY_HOME_URL = "https://fantasy.espn.com/football/"
+        private const val COOKIE_URL = "https://www.espn.com/"
+        private const val SESSION_POLL_MS = 1_500L
+
+        private val COOKIE_SOURCES = listOf(
+            "https://www.espn.com/",
+            "https://fantasy.espn.com/"
+        )
 
         private val ALLOWED_HOSTS = setOf(
             "espn.com",
             "www.espn.com",
             "fantasy.espn.com",
-            "cdn.registerdisney.go.com",
             "registerdisney.go.com",
+            "cdn.registerdisney.go.com",
             "ha.registerdisney.go.com"
+        )
+
+        private val ALLOWED_HOST_SUFFIXES = listOf(
+            ".espn.com",
+            ".registerdisney.go.com"
         )
     }
 
+    private enum class Stage { SIGN_IN, DISCOVERING, FINISHING }
+
     private lateinit var webView: WebView
     private lateinit var statusText: TextView
-    private lateinit var continueButton: Button
+    private lateinit var actionButton: Button
+    private lateinit var sessionStore: SecureSessionStore
 
-    private var sessionSaved = false
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var stage = Stage.SIGN_IN
     private var discoveryStarted = false
+    private var mainFrameFailed = false
+    private var webDataCleared = false
+
+    private val sessionWatcher = object : Runnable {
+        override fun run() {
+            if (stage != Stage.SIGN_IN || isFinishing) return
+            if (!captureSession(userInitiated = false)) {
+                handler.postDelayed(this, SESSION_POLL_MS)
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        sessionStore = SecureSessionStore(this)
 
         val root = FrameLayout(this)
 
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.databaseEnabled = true
             settings.loadsImagesAutomatically = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            settings.allowFileAccessFromFileURLs = false
-            settings.allowUniversalAccessFromFileURLs = false
-            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.setSupportMultipleWindows(false)
             settings.javaScriptCanOpenWindowsAutomatically = false
-            settings.saveFormData = false
+            settings.safeBrowsingEnabled = true
+            settings.setGeolocationEnabled(false)
 
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                settings.safeBrowsingEnabled = true
-            }
-
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView,
-                    request: WebResourceRequest
-                ): Boolean {
-                    return !isAllowedHttpsUrl(request.url.toString())
-                }
-
-                @Suppress("DEPRECATION")
-                override fun shouldOverrideUrlLoading(
-                    view: WebView,
-                    url: String
-                ): Boolean {
-                    return !isAllowedHttpsUrl(url)
-                }
-
-                override fun onSafeBrowsingHit(
-                    view: WebView,
-                    request: WebResourceRequest,
-                    threatType: Int,
-                    callback: SafeBrowsingResponse
-                ) {
-                    callback.backToSafety(true)
-                }
-
-                override fun onPageFinished(view: WebView, url: String?) {
-                    if (url.isNullOrBlank()) return
-
-                    val host = runCatching {
-                        android.net.Uri.parse(url).host?.lowercase()
-                    }.getOrNull()
-
-                    if (host == "fantasy.espn.com" && sessionSaved && !discoveryStarted) {
-                        discoveryStarted = true
-                        statusText.text = "Finding your Fantasy league…"
-                        continueButton.isEnabled = false
-                        discoverLeagues()
-                    } else if (!sessionSaved) {
-                        statusText.text = "Sign in to ESPN, then tap Continue."
-                    }
-                }
-            }
-
+            webViewClient = LoginWebViewClient()
             webChromeClient = WebChromeClient()
+        }
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
         }
 
         root.addView(
@@ -126,32 +120,24 @@ class EspnLoginActivity : Activity() {
             )
         )
 
-        val panel = FrameLayout(this)
-
         statusText = TextView(this).apply {
-            text = "Sign in to ESPN, then tap Continue."
             setTextColor(android.graphics.Color.WHITE)
             setBackgroundColor(0xDD111111.toInt())
             setPadding(24, 16, 24, 16)
         }
 
-        panel.addView(
+        root.addView(
             statusText,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.TOP
-            }
+            ).apply { gravity = Gravity.TOP }
         )
 
-        continueButton = Button(this).apply {
-            text = "Continue"
-            setOnClickListener { extractSessionAndOpenFantasy() }
-        }
+        actionButton = Button(this)
 
-        panel.addView(
-            continueButton,
+        root.addView(
+            actionButton,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -161,63 +147,86 @@ class EspnLoginActivity : Activity() {
             }
         )
 
-        root.addView(
-            panel,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-
         setContentView(root)
-        clearWebSessionThenLoad()
+
+        val storedSession =
+            if (intent.getBooleanExtra(EXTRA_DISCOVERY_ONLY, false)) {
+                sessionStore.getSession()
+            } else {
+                null
+            }
+
+        if (storedSession != null) {
+            openFantasyWithSession(storedSession)
+        } else {
+            startSignIn()
+        }
     }
 
-    private fun clearWebSessionThenLoad() {
+    private fun startSignIn() {
+        stage = Stage.SIGN_IN
+        discoveryStarted = false
+        showSignInStatus()
+
         val cookies = CookieManager.getInstance()
         cookies.removeAllCookies {
             cookies.flush()
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 webView.loadUrl(LOGIN_URL)
+                handler.postDelayed(sessionWatcher, SESSION_POLL_MS)
             }
         }
     }
 
-    private fun extractSessionAndOpenFantasy() {
+    private fun openFantasyWithSession(session: EspnSession) {
+        stage = Stage.DISCOVERING
+        discoveryStarted = false
+        showStatus("Opening your ESPN Fantasy leagues…")
+
+        val cookies = CookieManager.getInstance()
+        cookies.removeAllCookies {
+            cookies.setCookie(COOKIE_URL, "SWID=${session.swid}; Domain=.espn.com; Path=/; Secure")
+            cookies.setCookie(COOKIE_URL, "espn_s2=${session.espnS2}; Domain=.espn.com; Path=/; Secure")
+            cookies.flush()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                webView.loadUrl(FANTASY_HOME_URL)
+            }
+        }
+    }
+
+    private fun captureSession(userInitiated: Boolean): Boolean {
+        if (stage != Stage.SIGN_IN) return true
+
         val cookieManager = CookieManager.getInstance()
-
-        val cookieSources = listOf(
-            "https://www.espn.com/",
-            "https://fantasy.espn.com/",
-            "https://lm-api-reads.fantasy.espn.com/"
-        )
-
-        val allCookies = cookieSources
+        val allCookies = COOKIE_SOURCES
             .mapNotNull { cookieManager.getCookie(it) }
             .joinToString("; ")
 
         val espnS2 = findCookie(allCookies, "espn_s2")
         val swid = findCookie(allCookies, "SWID")
 
-        if (espnS2.isNullOrBlank() || swid.isNullOrBlank()) {
-            Toast.makeText(
-                this,
-                "ESPN session cookies were not found. Make sure you finished signing in.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
+        if (espnS2 == null || swid == null) {
+            if (userInitiated) {
+                statusText.text =
+                    "ESPN hasn't finished signing you in yet. Complete the sign-in, then tap Continue."
+            }
+            return false
         }
 
-        SecureSessionStore(this).saveSession(
-            espnS2 = espnS2,
-            swid = swid
-        )
+        handler.removeCallbacks(sessionWatcher)
 
-        sessionSaved = true
+        if (!sessionStore.saveSession(espnS2 = espnS2, swid = swid)) {
+            finishWithError("Your ESPN session couldn't be stored securely on this device.")
+            return true
+        }
+
+        stage = Stage.DISCOVERING
         discoveryStarted = false
-        continueButton.isEnabled = false
-        statusText.text = "Opening your ESPN Fantasy leagues…"
+        showStatus("Opening your ESPN Fantasy leagues…")
         webView.loadUrl(FANTASY_HOME_URL)
+        return true
     }
 
     private fun discoverLeagues() {
@@ -247,17 +256,17 @@ class EspnLoginActivity : Activity() {
         """.trimIndent()
 
         webView.evaluateJavascript(script) { rawResult ->
+            if (stage != Stage.DISCOVERING) return@evaluateJavascript
+
             val candidates = parseCandidates(rawResult)
 
             if (candidates.isEmpty()) {
-                statusText.text = "No Fantasy leagues were detected. Open your ESPN Fantasy Football league, then tap Continue."
-                continueButton.text = "Detect League"
-                continueButton.isEnabled = true
-                discoveryStarted = false
-                continueButton.setOnClickListener {
-                    discoveryStarted = false
-                    statusText.text = "Finding your Fantasy league…"
-                    continueButton.isEnabled = false
+                showStatus(
+                    "No Fantasy Football leagues were found on this page. Open your league in ESPN, then tap Try Again.",
+                    "Try Again"
+                ) {
+                    discoveryStarted = true
+                    showStatus("Finding your Fantasy league…")
                     discoverLeagues()
                 }
                 return@evaluateJavascript
@@ -267,10 +276,14 @@ class EspnLoginActivity : Activity() {
         }
     }
 
-    private fun parseCandidates(rawResult: String): List<EspnLeagueCandidate> {
+    private fun parseCandidates(rawResult: String?): List<EspnLeagueCandidate> {
         return runCatching {
-            val decoded = JSONTokener(rawResult).nextValue() as? String ?: return@runCatching emptyList()
+            val decoded = JSONTokener(rawResult ?: return@runCatching emptyList())
+                .nextValue() as? String
+                ?: return@runCatching emptyList()
+
             val array = JSONArray(decoded)
+
             buildList {
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
@@ -296,32 +309,85 @@ class EspnLoginActivity : Activity() {
             }
         }.toString()
 
-        val result = intent
-            .putExtra(EXTRA_CONNECTED, true)
-            .putExtra(EXTRA_LEAGUES, encoded)
+        setResult(
+            RESULT_OK,
+            Intent()
+                .putExtra(EXTRA_CONNECTED, true)
+                .putExtra(EXTRA_LEAGUES, encoded)
+        )
 
-        setResult(RESULT_OK, result)
-        cleanupWebSession()
+        cleanupAndFinish()
     }
 
-    private fun cleanupWebSession() {
+    private fun finishWithError(message: String) {
+        setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_ERROR, message))
+        cleanupAndFinish()
+    }
+
+    private fun cleanupAndFinish() {
+        stage = Stage.FINISHING
+        handler.removeCallbacksAndMessages(null)
+        clearWebData { finish() }
+    }
+
+    private fun clearWebData(onDone: (() -> Unit)?) {
+        if (webDataCleared) {
+            onDone?.invoke()
+            return
+        }
+        webDataCleared = true
+
+        webView.stopLoading()
+        webView.loadUrl("about:blank")
+        webView.clearHistory()
+        webView.clearCache(true)
+        webView.clearFormData()
+        WebStorage.getInstance().deleteAllData()
+
         val cookies = CookieManager.getInstance()
         cookies.removeAllCookies {
             cookies.flush()
-            runOnUiThread {
-                webView.stopLoading()
-                webView.loadUrl("about:blank")
-                webView.clearHistory()
-                webView.clearCache(true)
-                finish()
-            }
+            onDone?.let { runOnUiThread(it) }
         }
     }
 
-    private fun isAllowedHttpsUrl(url: String): Boolean {
-        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return false
+    private fun showSignInStatus() {
+        showStatus(
+            "Sign in to ESPN. This screen continues automatically once you're signed in.",
+            "Continue"
+        ) {
+            captureSession(userInitiated = true)
+        }
+    }
+
+    private fun showStatus(
+        message: String,
+        buttonText: String? = null,
+        onClick: (() -> Unit)? = null
+    ) {
+        statusText.text = message
+
+        if (buttonText == null || onClick == null) {
+            actionButton.visibility = View.GONE
+            actionButton.setOnClickListener(null)
+        } else {
+            actionButton.text = buttonText
+            actionButton.visibility = View.VISIBLE
+            actionButton.isEnabled = true
+            actionButton.setOnClickListener { onClick() }
+        }
+    }
+
+    private fun isAllowedUri(uri: Uri, isMainFrame: Boolean): Boolean {
+        if (!isMainFrame && uri.scheme == "about") {
+            return uri.toString() == "about:blank" || uri.toString() == "about:srcdoc"
+        }
+
         if (uri.scheme != "https") return false
-        return uri.host?.lowercase() in ALLOWED_HOSTS
+
+        val host = uri.host?.lowercase() ?: return false
+
+        return host in ALLOWED_HOSTS || ALLOWED_HOST_SUFFIXES.any { host.endsWith(it) }
     }
 
     private fun findCookie(cookieHeader: String, name: String): String? {
@@ -329,15 +395,86 @@ class EspnLoginActivity : Activity() {
             .split(';')
             .asSequence()
             .map { it.trim() }
-            .firstOrNull { it.startsWith("$name=", ignoreCase = true) }
+            .firstOrNull { it.startsWith("$name=") }
             ?.substringAfter('=', "")
             ?.takeIf { it.isNotBlank() }
     }
 
+    private inner class LoginWebViewClient : WebViewClient() {
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest
+        ): Boolean {
+            if (isAllowedUri(request.url, request.isForMainFrame)) return false
+
+            if (request.isForMainFrame && stage != Stage.FINISHING) {
+                statusText.text =
+                    "Blocked a page outside ESPN sign-in (${request.url.host ?: request.url.scheme})."
+            }
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            mainFrameFailed = false
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (stage == Stage.FINISHING || mainFrameFailed || url.isNullOrBlank()) return
+
+            val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull()
+
+            when (stage) {
+                Stage.SIGN_IN -> {
+                    if (!captureSession(userInitiated = false)) {
+                        showSignInStatus()
+                    }
+                }
+
+                Stage.DISCOVERING -> {
+                    if (host == "fantasy.espn.com" && !discoveryStarted) {
+                        discoveryStarted = true
+                        showStatus("Finding your Fantasy league…")
+                        discoverLeagues()
+                    }
+                }
+
+                Stage.FINISHING -> Unit
+            }
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError
+        ) {
+            if (!request.isForMainFrame || stage == Stage.FINISHING) return
+
+            mainFrameFailed = true
+            showStatus("Couldn't load ESPN. Check your connection and try again.", "Retry") {
+                view.reload()
+            }
+        }
+
+        override fun onSafeBrowsingHit(
+            view: WebView,
+            request: WebResourceRequest,
+            threatType: Int,
+            callback: SafeBrowsingResponse
+        ) {
+            callback.backToSafety(false)
+            finishWithError("ESPN sign-in was stopped because Safe Browsing flagged a page.")
+        }
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+
         if (::webView.isInitialized) {
+            clearWebData(null)
             webView.destroy()
         }
+
         super.onDestroy()
     }
 }

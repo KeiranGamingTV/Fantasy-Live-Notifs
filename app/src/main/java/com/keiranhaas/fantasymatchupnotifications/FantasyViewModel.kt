@@ -178,4 +178,8 @@ class FantasyViewModel(application: Application) : AndroidViewModel(application)
     fun clearError() {
         _error.value = null
     }
+
+    fun reportError(message: String) {
+        _error.value = message
+    }
 }

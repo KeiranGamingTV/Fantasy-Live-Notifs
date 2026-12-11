@@ -79,14 +79,17 @@ private fun FantasyLiveNotifsApp(
     val loginLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val data = result.data
 
-        val data = result.data ?: return@rememberLauncherForActivityResult
-        val encoded = data.getStringExtra(EspnLoginActivity.EXTRA_LEAGUES)
+        if (result.resultCode != Activity.RESULT_OK) {
+            data?.getStringExtra(EspnLoginActivity.EXTRA_ERROR)?.let(viewModel::reportError)
+            return@rememberLauncherForActivityResult
+        }
+
+        val encoded = data?.getStringExtra(EspnLoginActivity.EXTRA_LEAGUES)
             ?: return@rememberLauncherForActivityResult
 
-        val candidates = parseCandidates(encoded)
-        viewModel.discoverAndConnect(candidates)
+        viewModel.discoverAndConnect(parseCandidates(encoded))
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -129,6 +132,7 @@ private fun FantasyLiveNotifsApp(
                     onFindLeague = {
                         loginLauncher.launch(
                             Intent(context, EspnLoginActivity::class.java)
+                                .putExtra(EspnLoginActivity.EXTRA_DISCOVERY_ONLY, true)
                         )
                     }
                 )
@@ -195,7 +199,7 @@ private fun FantasyLiveNotifsApp(
                 }
             }
 
-            if (viewModel.isEspnConnected() && error != null && snapshot == null && leagueOptions.isEmpty()) {
+            if (error != null && snapshot == null && leagueOptions.isEmpty()) {
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer
