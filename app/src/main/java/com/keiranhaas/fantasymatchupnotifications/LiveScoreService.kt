@@ -16,6 +16,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.keiranhaas.fantasymatchupnotifications.model.MatchupState
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.PowerManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 class LiveScoreService : Service() {
 
@@ -42,6 +48,13 @@ class LiveScoreService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
     private var lastPollFailed = false
+    private val screenOn = MutableStateFlow(true)
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            screenOn.value = intent.action == Intent.ACTION_SCREEN_ON
+        }
+    }
 
     private lateinit var notificationHelper: NotificationHelper
     private lateinit var prefs: AppPrefs
@@ -49,6 +62,16 @@ class LiveScoreService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        screenOn.value = getSystemService(PowerManager::class.java).isInteractive
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         notificationHelper = NotificationHelper(this)
         prefs = AppPrefs(this)
         val sessionStore = SecureSessionStore(this)
@@ -83,7 +106,12 @@ class LiveScoreService : Service() {
 
         pollingJob = serviceScope.launch {
             while (isActive) {
-                delay(pollOnce())
+                screenOn.first { it }
+                val wait = pollOnce()
+                withTimeoutOrNull(wait) {
+                    screenOn.first { !it }
+                    screenOn.first { it }
+                }
             }
         }
     }
@@ -113,7 +141,7 @@ class LiveScoreService : Service() {
             }
 
             return when (snapshot.state) {
-                MatchupState.LIVE, MatchupState.PREGAME -> LIVE_POLL_MS
+                MatchupState.LIVE, MatchupState.PREGAME -> PollSchedule.liveIntervalMs(LIVE_POLL_MS)
                 else -> IDLE_POLL_MS
             }
         } catch (exception: EspnApiException) {
@@ -167,6 +195,7 @@ class LiveScoreService : Service() {
         serviceScope.cancel()
         IslandState.stopTracking()
         super.onDestroy()
+        runCatching { unregisterReceiver(screenReceiver) }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
