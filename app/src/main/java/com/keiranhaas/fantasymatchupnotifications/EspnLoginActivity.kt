@@ -115,6 +115,9 @@ class EspnLoginActivity : Activity() {
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.safeBrowsingEnabled = true
             settings.setGeolocationEnabled(false)
+            settings.userAgentString = settings.userAgentString
+                .replace("; wv)", ")")
+                .replace(Regex("Version/\\d+(\\.\\d+)* "), "")
 
             webViewClient = LoginWebViewClient()
             webChromeClient = WebChromeClient()
