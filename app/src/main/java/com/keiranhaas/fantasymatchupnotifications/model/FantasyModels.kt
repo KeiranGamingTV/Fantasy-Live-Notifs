@@ -30,6 +30,8 @@ data class FantasySnapshot(
     val result: MatchupResult = MatchupResult.NONE,
     val bracket: BracketType = BracketType.REGULAR,
     val playoffRound: Int = 0,
+    val myLogoUrl: String = "",
+    val opponentLogoUrl: String = "",
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val hasOpponent: Boolean
@@ -43,6 +45,14 @@ fun FantasySnapshot.periodLabel(): String {
         BracketType.REGULAR -> "Week $matchupPeriod"
         BracketType.PLAYOFFS -> if (playoffRound > 0) "Playoffs · Round $playoffRound" else "Playoffs"
         BracketType.CONSOLATION -> if (playoffRound > 0) "Consolation · Round $playoffRound" else "Consolation"
+    }
+}
+
+fun FantasySnapshot.shortPeriodLabel(): String {
+    return when (bracket) {
+        BracketType.REGULAR -> "Wk $matchupPeriod"
+        BracketType.PLAYOFFS -> if (playoffRound > 0) "Playoffs R$playoffRound" else "Playoffs"
+        BracketType.CONSOLATION -> if (playoffRound > 0) "Consolation R$playoffRound" else "Consolation"
     }
 }
 
