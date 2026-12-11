@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Bitmap
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.view.Choreographer
@@ -152,6 +153,11 @@ class IslandWindowController(
         applyTouchBounds()
     }
 
+    fun setLogos(mine: Bitmap?, opponent: Bitmap?) {
+        islandView.myLogo = mine
+        islandView.opponentLogo = opponent
+    }
+
     private fun toggle() {
         when (mode) {
             Mode.COMPACT -> {
@@ -239,9 +245,14 @@ class IslandWindowController(
         val widthRange = max(1f, compact.width() - hiddenRect.width())
         val widthFactor = ((shape.width() - hiddenRect.width()) / widthRange).coerceIn(0f, 1f)
 
-        val compactFromGrowth = (1f - growth / 0.3f).coerceIn(0f, 1f)
-        val compactFromWidth = (widthFactor * 1.6f - 0.6f).coerceIn(0f, 1f)
+        val compactFromWidth = ((widthFactor - 0.7f) / 0.3f).coerceIn(0f, 1f)
         islandView.compactAlpha = compactFromGrowth * compactFromWidth
+
+        islandView.expandedAlpha = if (mode == Mode.EXPANDED) {
+            ((growth - 0.15f) / 0.5f).coerceIn(0f, 1f)
+        } else {
+            ((growth - 0.55f) / 0.35f).coerceIn(0f, 1f)
+        }
 
         val expandedAlpha = if (mode == Mode.EXPANDED) {
             ((growth - 0.4f) / 0.6f).coerceIn(0f, 1f)
@@ -425,7 +436,7 @@ class IslandWindowController(
         )
 
         val expandedWidth = min(screenWidth - edge * 2f, islandView.dp(420f))
-        val expandedHeight = compactHeight + islandView.dp(124f)
+        val expandedHeight = compactHeight + islandView.dp(96f)
         val expandedLeft = (centerX - expandedWidth / 2f)
             .coerceIn(edge, screenWidth - edge - expandedWidth)
 
