@@ -49,8 +49,7 @@
 
         <service
             android:name=".FantasyOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:exported="false" />
 
     </application>
 

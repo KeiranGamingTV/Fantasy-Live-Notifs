@@ -212,6 +212,7 @@ class LiveScoreService : Service() {
         pollingJob?.cancel()
         pollingJob = null
 
+        FantasyOverlayService.hide(this)
         notificationHelper.cancel()
 
         ServiceCompat.stopForeground(
@@ -226,6 +227,11 @@ class LiveScoreService : Service() {
         startId: Int,
         fgsType: Int
     ) {
+        pollingJob?.cancel()
+        pollingJob = null
+
+        FantasyOverlayService.hide(this)
+
         notificationHelper.showError(
             "Live tracking paused by Android. Reopen the app to resume."
         )

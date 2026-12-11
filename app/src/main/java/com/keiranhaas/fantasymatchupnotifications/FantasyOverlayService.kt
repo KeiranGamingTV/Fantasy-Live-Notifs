@@ -27,43 +27,53 @@ class FantasyOverlayService : Service() {
         const val ACTION_SHOW =
             "com.keiranhaas.fantasymatchupnotifications.SHOW_OVERLAY"
 
-        const val ACTION_HIDE =
-            "com.keiranhaas.fantasymatchupnotifications.HIDE_OVERLAY"
+        const val ACTION_UPDATE =
+            "com.keiranhaas.fantasymatchupnotifications.UPDATE_OVERLAY"
 
         private const val OVERLAY_WIDTH_DP = 220
         private const val OVERLAY_HEIGHT_DP = 52
 
+        @Volatile
+        private var latestSnapshot: FantasySnapshot? = null
+
         fun show(context: Context) {
+            if (!android.provider.Settings.canDrawOverlays(context)) {
+                return
+            }
+
+            runCatching {
+                context.startService(
+                    Intent(context, FantasyOverlayService::class.java).apply {
+                        action = ACTION_SHOW
+                    }
+                )
+            }
+        }
+
+        fun update(
+            context: Context,
+            snapshot: FantasySnapshot
+        ) {
+            latestSnapshot = snapshot
 
             if (!android.provider.Settings.canDrawOverlays(context)) {
                 return
             }
 
-            val intent =
-                Intent(
-                    context,
-                    FantasyOverlayService::class.java
-                ).apply {
-                    action = ACTION_SHOW
-                }
-
-            ContextCompat.startForegroundService(
-                context,
-                intent
-            )
+            runCatching {
+                context.startService(
+                    Intent(context, FantasyOverlayService::class.java).apply {
+                        action = ACTION_UPDATE
+                    }
+                )
+            }
         }
 
         fun hide(context: Context) {
-
-            val intent =
-                Intent(
-                    context,
-                    FantasyOverlayService::class.java
-                ).apply {
-                    action = ACTION_HIDE
-                }
-
-            context.startService(intent)
+            latestSnapshot = null
+            context.stopService(
+                Intent(context, FantasyOverlayService::class.java)
+            )
         }
     }
 
@@ -90,18 +100,8 @@ class FantasyOverlayService : Service() {
         startId: Int
     ): Int {
 
-        when (intent?.action) {
-
-            ACTION_HIDE -> {
-                removeOverlay()
-                stopSelf()
-            }
-
-            ACTION_SHOW,
-            null -> {
-                showOverlay()
-            }
-        }
+        showOverlay()
+        latestSnapshot?.let(::updateScore)
 
         return START_NOT_STICKY
     }
