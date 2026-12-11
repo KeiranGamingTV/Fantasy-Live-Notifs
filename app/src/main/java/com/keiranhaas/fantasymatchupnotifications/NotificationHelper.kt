@@ -88,13 +88,13 @@ class NotificationHelper(
             )
 
         val pendingIntent =
-            androidx.core.app.PendingIntentCompat
-                .getActivity(
-                    context,
-                    1,
-                    mainIntent,
-                    androidx.core.app.PendingIntentCompaFLAG_IMMUTABLE
-                )
+            android.app.PendingIntent.getActivity(
+                context,
+                1,
+                mainIntent,
+                android.app.PendingIntent.FLAG_IMMUTABLE or
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            )
 
         val stopIntent =
             Intent(
@@ -106,13 +106,13 @@ class NotificationHelper(
             }
 
         val stopPendingIntent =
-            androidx.core.app.PendingIntentCompat
-                .getService(
-                    context,
-                    2,
-                    stopIntent,
-                    androidx.core.app.PendingIntentCompat.FLAG_IMMUTABLE
-                )
+            android.app.PendingIntent.getService(
+                context,
+                2,
+                stopIntent,
+                android.app.PendingIntent.FLAG_IMMUTABLE or
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            )
 
         val scoreText =
             "${formatScore(snapshot.myScore)}  •  " +
