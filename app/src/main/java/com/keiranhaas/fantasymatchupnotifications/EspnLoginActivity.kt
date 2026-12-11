@@ -75,6 +75,7 @@ class EspnLoginActivity : Activity() {
     private var mainFrameFailed = false
     private var webDataCleared = false
     private var lastUpgradedUrl: String? = null
+    private var fantasyBounceDone = false
 
     private val sessionWatcher = object : Runnable {
         override fun run() {
@@ -221,8 +222,17 @@ class EspnLoginActivity : Activity() {
 
         if (espnS2 == null || swid == null) {
             if (userInitiated) {
+                val names = allCookies
+                    .split(';')
+                    .map { it.substringBefore('=').trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .sorted()
+                    .joinToString(", ")
+                    .ifEmpty { "none" }
+
                 statusText.text =
-                    "ESPN hasn't finished signing you in yet. Complete the sign-in, then tap Continue."
+                    "ESPN hasn't finished signing you in yet (cookies seen: $names). Complete the sign-in, then tap Continue."
             }
             return false
         }
@@ -451,11 +461,28 @@ class EspnLoginActivity : Activity() {
 
             if (stage == Stage.FINISHING || mainFrameFailed || url.isNullOrBlank()) return
 
-            val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull()
+            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+            val host = uri.host?.lowercase()
 
             when (stage) {
                 Stage.SIGN_IN -> {
-                    if (!captureSession(userInitiated = false)) {
+                    if (captureSession(userInitiated = false)) return
+
+                    val onEspn = host != null && (host == "espn.com" || host.endsWith(".espn.com"))
+                    val leftLoginPage = onEspn && uri.path?.startsWith("/login") != true
+
+                    if (leftLoginPage && !fantasyBounceDone) {
+                        fantasyBounceDone = true
+                        showStatus("Finishing sign-in on ESPN Fantasy…")
+                        view.loadUrl(FANTASY_HOME_URL)
+                    } else if (fantasyBounceDone && host == "fantasy.espn.com") {
+                        showStatus(
+                            "If ESPN Fantasy still shows Log In, sign in on this page. This screen continues automatically.",
+                            "Continue"
+                        ) {
+                            captureSession(userInitiated = true)
+                        }
+                    } else {
                         showSignInStatus()
                     }
                 }
