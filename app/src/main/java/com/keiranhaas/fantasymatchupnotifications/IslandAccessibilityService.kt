@@ -8,16 +8,22 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
+import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class IslandAccessibilityService : AccessibilityService() {
 
     private var controller: IslandWindowController? = null
     private var scope: CoroutineScope? = null
+    private var logoJob: Job? = null
+    private var loadedLogoKey = ""
 
     private val handler = Handler(Looper.getMainLooper())
     private val windowBounds = Rect()
@@ -37,13 +43,34 @@ class IslandAccessibilityService : AccessibilityService() {
                     if (active) snapshot else null
                 }.collect { snapshot ->
                     if (snapshot == null) {
+                        loadedLogoKey = ""
+                        logoJob?.cancel()
                         islandController.hide()
                     } else {
                         updateSystemUiCovering()
                         islandController.show(snapshot)
+                        loadLogos(snapshot)
                     }
                 }
             }
+        }
+    }
+
+    private fun loadLogos(snapshot: FantasySnapshot) {
+        val key = "${snapshot.myLogoUrl}|${snapshot.opponentLogoUrl}"
+        if (key == loadedLogoKey) return
+        loadedLogoKey = key
+
+        logoJob?.cancel()
+        logoJob = scope?.launch {
+            val mine = withContext(Dispatchers.IO) { LogoLoader.load(snapshot.myLogoUrl) }
+            val opponent = withContext(Dispatchers.IO) { LogoLoader.load(snapshot.opponentLogoUrl) }
+
+            if (mine == null && opponent == null) {
+                loadedLogoKey = ""
+            }
+
+            controller?.setLogos(mine, opponent)
         }
     }
 
@@ -95,6 +122,9 @@ class IslandAccessibilityService : AccessibilityService() {
 
     private fun teardown() {
         handler.removeCallbacks(checkSystemUi)
+        logoJob?.cancel()
+        logoJob = null
+        loadedLogoKey = ""
         scope?.cancel()
         scope = null
         controller?.hide()
