@@ -3,4 +3,8 @@
 
     <string name="app_name">Fantasy Live Notifs</string>
 
+    <string name="island_service_label">Fantasy Live Notifs Dynamic Island</string>
+
+    <string name="island_service_description">Draws your live ESPN Fantasy matchup in a Dynamic Island around the camera. This service only draws the island. It does not read your screen, your typing, or other apps.</string>
+
 </resources>

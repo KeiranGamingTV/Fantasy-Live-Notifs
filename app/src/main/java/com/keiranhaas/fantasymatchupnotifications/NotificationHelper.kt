@@ -64,7 +64,7 @@ class NotificationHelper(
                 "Fantasy Matchup"
             )
             .setContentText(
-                "Starting live score tracking…"
+                "Live matchup tracking is on"
             )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -200,6 +200,13 @@ class NotificationHelper(
         )
     }
 
+    fun showTracking() {
+        manager.notify(
+            NOTIFICATION_ID,
+            placeholderNotification()
+        )
+    }
+
     fun showError(
         message: String
     ) {
@@ -217,7 +224,7 @@ class NotificationHelper(
                 .setContentText(
                     message
                 )
-                .setOngoing(true)
+                .setOngoing(false)
                 .setOnlyAlertOnce(true)
                 .setVisibility(
                     NotificationCompat.VISIBILITY_PUBLIC

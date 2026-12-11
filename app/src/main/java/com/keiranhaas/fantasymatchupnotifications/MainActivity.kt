@@ -5,7 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.app.Activity
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -22,7 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
@@ -72,8 +76,13 @@ private fun FantasyLiveNotifsApp(
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val leagueOptions by viewModel.leagueOptions.collectAsStateWithLifecycle()
 
-    var liveTracking by remember { mutableStateOf(false) }
+    val liveTracking by IslandState.trackingActive.collectAsStateWithLifecycle()
+    var islandEnabled by remember { mutableStateOf(IslandState.isServiceEnabled(context)) }
     var startAfterPermission by remember { mutableStateOf(false) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        islandEnabled = IslandState.isServiceEnabled(context)
+    }
 
     val loginLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -87,11 +96,10 @@ private fun FantasyLiveNotifsApp(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted && startAfterPermission) {
+    ) { _ ->
+        if (startAfterPermission) {
             startAfterPermission = false
             LiveScoreService.start(context)
-            liveTracking = true
         }
     }
 
@@ -149,13 +157,31 @@ private fun FantasyLiveNotifsApp(
                     }
                 }
 
+                if (snapshot != null && !islandEnabled) {
+                    IslandSetupCard(
+                        onOpenAccessibility = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                        onOpenAppInfo = {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    )
+                }
+
                 if (snapshot != null) {
                     LiveTrackingCard(
                         liveTracking = liveTracking,
                         onChanged = { enabled ->
                             if (!enabled) {
                                 LiveScoreService.stop(context)
-                                liveTracking = false
                             } else if (
                                 Build.VERSION.SDK_INT >= 33 &&
                                 ContextCompat.checkSelfPermission(
@@ -169,7 +195,6 @@ private fun FantasyLiveNotifsApp(
                                 )
                             } else {
                                 LiveScoreService.start(context)
-                                liveTracking = true
                             }
                         }
                     )
@@ -179,7 +204,6 @@ private fun FantasyLiveNotifsApp(
                     onClick = {
                         LiveScoreService.stop(context)
                         viewModel.disconnectEspn()
-                        liveTracking = false
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -321,17 +345,57 @@ private fun LiveTrackingCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Live score overlay",
+                    "Live Dynamic Island",
                     style = MaterialTheme.typography.titleMedium
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Keep your matchup score updated in the Dynamic Island-style overlay."
+                    "Show your live matchup in the island around your camera. Tap it to expand."
                 )
             }
 
             Spacer(Modifier.width(12.dp))
             Switch(checked = liveTracking, onCheckedChange = onChanged)
+        }
+    }
+}
+
+@Composable
+private fun IslandSetupCard(
+    onOpenAccessibility: () -> Unit,
+    onOpenAppInfo: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Turn On the Dynamic Island",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "Android only lets the island sit over the status bar through an accessibility service. " +
+                        "It only draws the island and never reads your screen. " +
+                        "Open Accessibility, choose Fantasy Live Notifs Dynamic Island, and turn it on."
+            )
+            Button(
+                onClick = onOpenAccessibility,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Open Accessibility Settings")
+            }
+            Text(
+                "If Android says the setting is restricted, open App Info, tap the ⋮ menu, choose Allow restricted settings, then try again.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedButton(
+                onClick = onOpenAppInfo,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Open App Info")
+            }
         }
     }
 }
@@ -348,7 +412,7 @@ private fun MatchupCard(snapshot: FantasySnapshot) {
                 style = MaterialTheme.typography.titleMedium
             )
             Text("Week ${snapshot.matchupPeriod}")
-            Divider()
+            HorizontalDivider()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -383,7 +447,7 @@ private fun MatchupCard(snapshot: FantasySnapshot) {
                 }
             }
 
-            Divider()
+            HorizontalDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween

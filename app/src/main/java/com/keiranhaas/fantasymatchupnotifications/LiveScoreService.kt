@@ -1,8 +1,9 @@
 package com.keiranhaas.fantasymatchupnotifications
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -18,236 +19,147 @@ import kotlinx.coroutines.launch
 class LiveScoreService : Service() {
 
     companion object {
+        const val ACTION_START = "com.keiranhaas.fantasymatchupnotifications.START"
+        const val ACTION_STOP = "com.keiranhaas.fantasymatchupnotifications.STOP"
 
-        const val ACTION_START =
-            "com.keiranhaas.fantasymatchupnotifications.START"
+        private const val POLL_INTERVAL_MS = 60_000L
 
-        const val ACTION_STOP =
-            "com.keiranhaas.fantasymatchupnotifications.STOP"
-
-        private const val POLL_INTERVAL_MS =
-            60_000L
-
-        fun start(context: android.content.Context) {
-            val intent =
-                Intent(
-                    context,
-                    LiveScoreService::class.java
-                ).apply {
-                    action = ACTION_START
-                }
-
-            ContextCompat.startForegroundService(
-                context,
-                intent
-            )
+        fun start(context: Context) {
+            val intent = Intent(context, LiveScoreService::class.java).apply {
+                action = ACTION_START
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
 
-        fun stop(context: android.content.Context) {
-            val intent =
-                Intent(
-                    context,
-                    LiveScoreService::class.java
-                ).apply {
-                    action = ACTION_STOP
-                }
-
-            context.startService(intent)
+        fun stop(context: Context) {
+            IslandState.stopTracking()
+            context.stopService(Intent(context, LiveScoreService::class.java))
         }
     }
 
-    private val serviceScope =
-        CoroutineScope(
-            SupervisorJob() +
-                    Dispatchers.IO
-        )
-
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
+    private var lastPollFailed = false
 
-    private lateinit var notificationHelper:
-            NotificationHelper
-
-    private lateinit var sessionStore:
-            SecureSessionStore
-
-    private lateinit var prefs:
-            AppPrefs
-
-    private lateinit var repository:
-            FantasyRepository
+    private lateinit var notificationHelper: NotificationHelper
+    private lateinit var prefs: AppPrefs
+    private lateinit var repository: FantasyRepository
 
     override fun onCreate() {
         super.onCreate()
-
-        notificationHelper =
-            NotificationHelper(this)
-
-        sessionStore =
-            SecureSessionStore(this)
-
-        prefs =
-            AppPrefs(this)
-
-        repository =
-            FantasyRepository(
-                api = EspnApiClient(
-                    sessionStore
-                ),
-                sessionStore = sessionStore
-            )
+        notificationHelper = NotificationHelper(this)
+        prefs = AppPrefs(this)
+        val sessionStore = SecureSessionStore(this)
+        repository = FantasyRepository(
+            api = EspnApiClient(sessionStore),
+            sessionStore = sessionStore
+        )
     }
 
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int
-    ): Int {
-
-        when (intent?.action) {
-
-            ACTION_STOP -> {
-                stopTracking()
-            }
-
-            ACTION_START,
-            null -> {
-                startTracking()
-            }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopTracking()
+        } else {
+            startTracking()
         }
-
         return START_NOT_STICKY
     }
 
     private fun startTracking() {
+        ServiceCompat.startForeground(
+            this,
+            NotificationHelper.NOTIFICATION_ID,
+            notificationHelper.placeholderNotification(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
 
         if (pollingJob?.isActive == true) {
             return
         }
 
-        startForeground(
-            NotificationHelper.NOTIFICATION_ID,
-            notificationHelper.placeholderNotification()
-        )
+        IslandState.startTracking()
 
-        pollingJob =
-            serviceScope.launch {
-
-                while (isActive) {
-
-                    pollOnce()
-
-                    delay(
-                        POLL_INTERVAL_MS
-                    )
-                }
+        pollingJob = serviceScope.launch {
+            while (isActive) {
+                pollOnce()
+                delay(POLL_INTERVAL_MS)
             }
+        }
     }
 
     private suspend fun pollOnce() {
+        val leagueId = prefs.leagueId
+        val season = prefs.season
+        val teamId = prefs.teamId
 
-        val leagueId =
-            prefs.leagueId
-
-        val season =
-            prefs.season
-
-        val teamId =
-            prefs.teamId
-
-        if (
-            leagueId == null ||
-            season == null ||
-            teamId == null
-        ) {
-            notificationHelper.showError(
-                "Open Fantasy Live Notifs and configure your league."
-            )
-
+        if (leagueId == null || season == null || teamId == null) {
+            showFailure("Open Fantasy Live Notifs and choose your league.")
             return
         }
 
         try {
-
-            val snapshot =
-                repository.fetchSnapshot(
-                    season = season,
-                    leagueId = leagueId,
-                    preferredTeamId = teamId
-                )
-
-            FantasyOverlayService.update(
-                this@LiveScoreService,
-                snapshot
+            val snapshot = repository.fetchSnapshot(
+                season = season,
+                leagueId = leagueId,
+                preferredTeamId = teamId
             )
 
-        } catch (exception: EspnApiException) {
+            IslandState.publish(snapshot)
 
-            if (
-                exception.statusCode == 401
-            ) {
-
-                notificationHelper.showError(
-                    "Your ESPN session expired. Reconnect ESPN."
-                )
-
-                stopTracking()
-
-            } else {
-
-                notificationHelper.showError(
-                    "ESPN update failed. Retrying…"
-                )
+            if (lastPollFailed) {
+                lastPollFailed = false
+                notificationHelper.showTracking()
             }
-
+        } catch (exception: EspnApiException) {
+            if (exception.isAuthFailure) {
+                notificationHelper.showError("Your ESPN sign-in expired. Reconnect ESPN.")
+                stopTracking(keepNotification = true)
+            } else {
+                showFailure("ESPN update failed. Retrying…")
+            }
         } catch (_: Exception) {
-
-            notificationHelper.showError(
-                "Unable to update matchup. Retrying…"
-            )
+            showFailure("Unable to update matchup. Retrying…")
         }
     }
 
-    private fun stopTracking() {
+    private fun showFailure(message: String) {
+        lastPollFailed = true
+        notificationHelper.showError(message)
+    }
 
+    private fun stopTracking(keepNotification: Boolean = false) {
         pollingJob?.cancel()
         pollingJob = null
 
-        FantasyOverlayService.hide(this)
-        notificationHelper.cancel()
+        IslandState.stopTracking()
 
         ServiceCompat.stopForeground(
             this,
-            ServiceCompat.STOP_FOREGROUND_REMOVE
+            if (keepNotification) {
+                ServiceCompat.STOP_FOREGROUND_DETACH
+            } else {
+                ServiceCompat.STOP_FOREGROUND_REMOVE
+            }
         )
+
+        if (!keepNotification) {
+            notificationHelper.cancel()
+        }
 
         stopSelf()
     }
 
-    override fun onTimeout(
-        startId: Int,
-        fgsType: Int
-    ) {
-        pollingJob?.cancel()
-        pollingJob = null
-
-        FantasyOverlayService.hide(this)
-
-        notificationHelper.showError(
-            "Live tracking paused by Android. Reopen the app to resume."
-        )
-
-        stopSelf()
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        notificationHelper.showError("Live tracking paused by Android. Reopen the app to resume.")
+        stopTracking(keepNotification = true)
     }
 
     override fun onDestroy() {
-
         pollingJob?.cancel()
         serviceScope.cancel()
-
+        IslandState.stopTracking()
         super.onDestroy()
     }
 
-    override fun onBind(
-        intent: Intent?
-    ): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder? = null
 }
