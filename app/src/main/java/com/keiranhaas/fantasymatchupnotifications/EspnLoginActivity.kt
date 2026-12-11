@@ -76,6 +76,7 @@ class EspnLoginActivity : Activity() {
     private var webDataCleared = false
     private var lastUpgradedUrl: String? = null
     private var fantasyBounceDone = false
+    private val navigationLog = mutableListOf<String>()
 
     private val sessionWatcher = object : Runnable {
         override fun run() {
@@ -226,10 +227,9 @@ class EspnLoginActivity : Activity() {
         if (espnS2 == null || swid == null) {
             if (userInitiated) {
                 statusText.text =
-                    "ESPN hasn't finished signing you in yet. " +
-                            "espn_s2: ${if (espnS2 != null) "found" else "missing"}, " +
-                            "SWID: ${if (swid != null) "found" else "missing"}, " +
-                            "login cookie fields: ${describeOneIdCookie(allCookies)}"
+                    "espn_s2: ${if (espnS2 != null) "found" else "missing"}, " +
+                            "SWID: ${if (swid != null) "found" else "missing"}\n" +
+                            navigationLog.joinToString("\n").ifEmpty { "(no navigation recorded)" }
             }
             return false
         }
@@ -462,6 +462,16 @@ class EspnLoginActivity : Activity() {
         }.joinToString(", ")
     }
 
+    private fun logNavigation(tag: String, uri: Uri) {
+        val entry = "$tag ${uri.scheme}://${uri.host.orEmpty()}${uri.path.orEmpty()}"
+        if (navigationLog.lastOrNull() != entry) {
+            navigationLog += entry
+        }
+        if (navigationLog.size > 25) {
+            navigationLog.removeAt(0)
+        }
+    }
+
     private inner class LoginWebViewClient : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(
@@ -469,6 +479,7 @@ class EspnLoginActivity : Activity() {
             request: WebResourceRequest
         ): Boolean {
             val uri = request.url
+            val frameTag = if (request.isForMainFrame) "" else "-FRAME"
 
             if (isAllowedUri(uri, request.isForMainFrame)) return false
 
@@ -478,10 +489,13 @@ class EspnLoginActivity : Activity() {
 
                 if (isAllowedUri(secure, isMainFrame = true) && secureUrl != lastUpgradedUrl) {
                     lastUpgradedUrl = secureUrl
+                    logNavigation("UPGRADED", uri)
                     view.loadUrl(secureUrl)
                     return true
                 }
             }
+
+            logNavigation("BLOCKED$frameTag", uri)
 
             if (request.isForMainFrame && stage != Stage.FINISHING) {
                 statusText.text =
@@ -500,6 +514,7 @@ class EspnLoginActivity : Activity() {
             if (stage == Stage.FINISHING || mainFrameFailed || url.isNullOrBlank()) return
 
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+            logNavigation("PAGE", uri)
             val host = uri.host?.lowercase()
 
             when (stage) {
