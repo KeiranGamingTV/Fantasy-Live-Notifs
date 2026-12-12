@@ -245,19 +245,14 @@ class IslandWindowController(
         val widthRange = max(1f, compact.width() - hiddenRect.width())
         val widthFactor = ((shape.width() - hiddenRect.width()) / widthRange).coerceIn(0f, 1f)
 
+        val compactFromGrowth = (1f - growth / 0.3f).coerceIn(0f, 1f)
         val compactFromWidth = ((widthFactor - 0.7f) / 0.3f).coerceIn(0f, 1f)
         islandView.compactAlpha = compactFromGrowth * compactFromWidth
 
-        islandView.expandedAlpha = if (mode == Mode.EXPANDED) {
+        val expandedAlpha = if (mode == Mode.EXPANDED) {
             ((growth - 0.15f) / 0.5f).coerceIn(0f, 1f)
         } else {
             ((growth - 0.55f) / 0.35f).coerceIn(0f, 1f)
-        }
-
-        val expandedAlpha = if (mode == Mode.EXPANDED) {
-            ((growth - 0.4f) / 0.6f).coerceIn(0f, 1f)
-        } else {
-            ((growth - 0.75f) / 0.25f).coerceIn(0f, 1f)
         }
         islandView.expandedAlpha = expandedAlpha * expandedAlpha
         islandView.expandedScale = 0.9f + 0.1f * growth
