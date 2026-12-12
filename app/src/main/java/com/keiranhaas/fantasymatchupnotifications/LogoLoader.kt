@@ -74,7 +74,7 @@ object LogoLoader {
             try {
                 val request = Request.Builder()
                     .url(httpUrl)
-                    .header("Accept", "image/*")
+                    .header("Accept", "*/*")
                     .get()
                     .build()
 
