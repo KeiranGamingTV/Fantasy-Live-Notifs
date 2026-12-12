@@ -429,7 +429,7 @@ class IslandWindowController(
             screenWidth - edge * 2f
         )
 
-        val compactTop = verticalGap
+        val compactTop = verticalGap + prefs.islandOffsetY
         val compactLeft = (centerX - compactWidth / 2f)
             .coerceIn(edge, screenWidth - edge - compactWidth)
 
