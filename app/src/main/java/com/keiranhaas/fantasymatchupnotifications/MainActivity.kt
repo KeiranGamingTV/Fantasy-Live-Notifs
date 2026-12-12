@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.mutableIntStateOf
 import kotlin.math.roundToInt
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 class MainActivity : ComponentActivity() {
 
@@ -122,6 +124,7 @@ private fun FantasyLiveNotifsApp(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -539,24 +542,31 @@ private fun IslandSettingsCard(liveTracking: Boolean) {
                 )
             }
 
-            AdjustRow("Horizontal position", offsetX) {
-                offsetX = it
-                prefs.islandOffsetX = it
-                IslandState.notifyLayoutChanged()
-            }
-            AdjustRow("Vertical position", offsetY) {
-                offsetY = it
-                prefs.islandOffsetY = it
-                IslandState.notifyLayoutChanged()
-            }
-            AdjustRow("Circle width", widthAdjust) {
+            HorizontalDivider()
+            Text("Size", style = MaterialTheme.typography.titleMedium)
+
+            AdjustRow("Width", widthAdjust) {
                 widthAdjust = it
                 prefs.islandWidthAdjust = it
                 IslandState.notifyLayoutChanged()
             }
-            AdjustRow("Circle height", heightAdjust) {
+            AdjustRow("Height", heightAdjust) {
                 heightAdjust = it
                 prefs.islandHeightAdjust = it
+                IslandState.notifyLayoutChanged()
+            }
+
+            HorizontalDivider()
+            Text("Position", style = MaterialTheme.typography.titleMedium)
+
+            AdjustRow("Horizontal position (left / right)", offsetX) {
+                offsetX = it
+                prefs.islandOffsetX = it
+                IslandState.notifyLayoutChanged()
+            }
+            AdjustRow("Vertical position (up / down)", offsetY) {
+                offsetY = it
+                prefs.islandOffsetY = it
                 IslandState.notifyLayoutChanged()
             }
 
