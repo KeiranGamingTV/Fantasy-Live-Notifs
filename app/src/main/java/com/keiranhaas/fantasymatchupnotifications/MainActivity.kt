@@ -53,6 +53,9 @@ import com.keiranhaas.fantasymatchupnotifications.ui.theme.FantasyLiveNotifsThem
 import com.keiranhaas.fantasymatchupnotifications.model.periodLabel
 import com.keiranhaas.fantasymatchupnotifications.model.statusLabel
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.mutableIntStateOf
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
@@ -201,6 +204,8 @@ private fun FantasyLiveNotifsApp(
                             }
                         }
                     )
+
+                    IslandSettingsCard(liveTracking = liveTracking)
                 }
 
                 OutlinedButton(
@@ -488,5 +493,131 @@ private fun formatScore(score: Double): String {
         score.toInt().toString()
     } else {
         "%.2f".format(score)
+    }
+}
+
+@Composable
+private fun IslandSettingsCard(liveTracking: Boolean) {
+    val context = LocalContext.current
+    val prefs = remember { AppPrefs(context) }
+    val preview by IslandState.alignPreview.collectAsStateWithLifecycle()
+    val logoStatus by LogoLoader.status.collectAsStateWithLifecycle()
+
+    var offsetX by remember { mutableIntStateOf(prefs.islandOffsetX) }
+    var offsetY by remember { mutableIntStateOf(prefs.islandOffsetY) }
+    var widthAdjust by remember { mutableIntStateOf(prefs.islandWidthAdjust) }
+    var heightAdjust by remember { mutableIntStateOf(prefs.islandHeightAdjust) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Island Settings",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Align with camera", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Shrinks the island to its camera circle with a red outline. Needs Live Dynamic Island turned on.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(
+                    checked = preview,
+                    enabled = liveTracking,
+                    onCheckedChange = { IslandState.setAlignPreview(it) }
+                )
+            }
+
+            AdjustRow("Horizontal position", offsetX) {
+                offsetX = it
+                prefs.islandOffsetX = it
+                IslandState.notifyLayoutChanged()
+            }
+            AdjustRow("Vertical position", offsetY) {
+                offsetY = it
+                prefs.islandOffsetY = it
+                IslandState.notifyLayoutChanged()
+            }
+            AdjustRow("Circle width", widthAdjust) {
+                widthAdjust = it
+                prefs.islandWidthAdjust = it
+                IslandState.notifyLayoutChanged()
+            }
+            AdjustRow("Circle height", heightAdjust) {
+                heightAdjust = it
+                prefs.islandHeightAdjust = it
+                IslandState.notifyLayoutChanged()
+            }
+
+            OutlinedButton(
+                onClick = {
+                    offsetX = 0
+                    offsetY = 0
+                    widthAdjust = 0
+                    heightAdjust = 0
+                    prefs.islandOffsetX = 0
+                    prefs.islandOffsetY = 0
+                    prefs.islandWidthAdjust = 0
+                    prefs.islandHeightAdjust = 0
+                    IslandState.notifyLayoutChanged()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Reset to default")
+            }
+
+            if (logoStatus.isNotEmpty()) {
+                Text(
+                    "Team logos: $logoStatus",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdjustRow(
+    label: String,
+    value: Int,
+    onChange: (Int) -> Unit
+) {
+    val limit = 40
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                Text("$value px", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = { onChange((value - 1).coerceIn(-limit, limit)) }) {
+                Text("−")
+            }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { onChange((value + 1).coerceIn(-limit, limit)) }) {
+                Text("+")
+            }
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt().coerceIn(-limit, limit)) },
+            valueRange = -limit.toFloat()..limit.toFloat(),
+            steps = limit * 2 - 1
+        )
     }
 }

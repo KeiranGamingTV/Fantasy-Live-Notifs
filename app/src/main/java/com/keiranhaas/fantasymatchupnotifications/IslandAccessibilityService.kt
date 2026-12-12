@@ -53,6 +53,12 @@ class IslandAccessibilityService : AccessibilityService() {
                     }
                 }
             }
+            mainScope.launch {
+                IslandState.alignPreview.collect { islandController.setAlignPreview(it) }
+            }
+            mainScope.launch {
+                IslandState.layoutVersion.collect { islandController.onConfigurationChanged() }
+            }
         }
     }
 
@@ -63,8 +69,10 @@ class IslandAccessibilityService : AccessibilityService() {
 
         logoJob?.cancel()
         logoJob = scope?.launch {
-            val mine = withContext(Dispatchers.IO) { LogoLoader.load(snapshot.myLogoUrl) }
-            val opponent = withContext(Dispatchers.IO) { LogoLoader.load(snapshot.opponentLogoUrl) }
+            val mine = withContext(Dispatchers.IO) { LogoLoader.load(snapshot.myLogoUrl, "Mine") }
+            val opponent = withContext(Dispatchers.IO) {
+                LogoLoader.load(snapshot.opponentLogoUrl, "Opponent")
+            }
 
             if (mine == null && opponent == null) {
                 loadedLogoKey = ""

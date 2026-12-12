@@ -89,6 +89,7 @@ class IslandWindowController(
 
     private var mode = Mode.HIDDEN
     private var systemUiCovering = false
+    private var alignPreview = false
     private val hiddenRect = RectF()
 
     private val left = Spring()
@@ -115,7 +116,7 @@ class IslandWindowController(
             attach()
             if (!attached) return
             mode = Mode.HIDDEN
-            setMode(if (systemUiCovering) Mode.HIDDEN else Mode.COMPACT)
+            setMode(if (systemUiCovering || alignPreview) Mode.HIDDEN else Mode.COMPACT)
         } else {
             applyDrawBounds()
             retarget()
@@ -139,7 +140,15 @@ class IslandWindowController(
         if (systemUiCovering == covering) return
         systemUiCovering = covering
         if (!attached) return
-        setMode(if (covering) Mode.HIDDEN else Mode.COMPACT)
+        setMode(if (covering || alignPreview) Mode.HIDDEN else Mode.COMPACT)
+    }
+
+    fun setAlignPreview(on: Boolean) {
+        if (alignPreview == on) return
+        alignPreview = on
+        islandView.alignPreview = on
+        if (!attached) return
+        setMode(if (on || systemUiCovering) Mode.HIDDEN else Mode.COMPACT)
     }
 
     fun onConfigurationChanged() {
@@ -147,7 +156,7 @@ class IslandWindowController(
         cancelFrames()
         updateGeometry(snapshot)
         applyDrawBounds()
-        mode = if (systemUiCovering) Mode.HIDDEN else Mode.COMPACT
+        mode = if (systemUiCovering || alignPreview) Mode.HIDDEN else Mode.COMPACT
         snapShapeTo(targetRect())
         updateContent()
         applyTouchBounds()
@@ -408,7 +417,8 @@ class IslandWindowController(
         val edge = islandView.dp(8f)
         val verticalGap = islandView.dp(2f)
         val compactHeight = max(islandView.dp(20f), statusBar - verticalGap * 2f)
-        val centerX = hole?.centerX() ?: (screenWidth / 2f)
+        val prefs = AppPrefs(service)
+        val centerX = (hole?.centerX() ?: (screenWidth / 2f)) + prefs.islandOffsetX
 
         islandView.setCompactHeight(compactHeight)
 
@@ -442,13 +452,17 @@ class IslandWindowController(
             compactTop + expandedHeight
         )
 
-        val diameter = hole?.let { min(min(it.width(), it.height()), compactHeight) } ?: 0f
-        val hiddenCenterY = hole?.centerY() ?: islandView.compactRect.centerY()
+        val baseDiameter = hole?.let { min(min(it.width(), it.height()), compactHeight) }
+            ?: islandView.dp(12f)
+        val hiddenWidth = max(2f, baseDiameter + prefs.islandWidthAdjust)
+        val hiddenHeight = max(2f, baseDiameter + prefs.islandHeightAdjust)
+        val hiddenCenterY = (hole?.centerY() ?: islandView.compactRect.centerY()) +
+                prefs.islandOffsetY
         hiddenRect.set(
-            centerX - diameter / 2f,
-            hiddenCenterY - diameter / 2f,
-            centerX + diameter / 2f,
-            hiddenCenterY + diameter / 2f
+            centerX - hiddenWidth / 2f,
+            hiddenCenterY - hiddenHeight / 2f,
+            centerX + hiddenWidth / 2f,
+            hiddenCenterY + hiddenHeight / 2f
         )
 
         islandView.cutoutRect = hole

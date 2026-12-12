@@ -66,6 +66,30 @@ class AppPrefs(
                 .apply()
         }
 
+    var islandOffsetX: Int
+        get() = preferences.getInt("island_offset_x", 0)
+        set(value) {
+            preferences.edit().putInt("island_offset_x", value).apply()
+        }
+
+    var islandOffsetY: Int
+        get() = preferences.getInt("island_offset_y", 0)
+        set(value) {
+            preferences.edit().putInt("island_offset_y", value).apply()
+        }
+
+    var islandWidthAdjust: Int
+        get() = preferences.getInt("island_width_adjust", 0)
+        set(value) {
+            preferences.edit().putInt("island_width_adjust", value).apply()
+        }
+
+    var islandHeightAdjust: Int
+        get() = preferences.getInt("island_height_adjust", 0)
+        set(value) {
+            preferences.edit().putInt("island_height_adjust", value).apply()
+        }
+
     fun clearLeague() {
         preferences.edit()
             .remove("league_id")

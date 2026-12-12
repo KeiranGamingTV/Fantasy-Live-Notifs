@@ -2,10 +2,16 @@ package com.keiranhaas.fantasymatchupnotifications
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.util.LruCache
+import com.caverock.androidsvg.SVG
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -18,6 +24,10 @@ object LogoLoader {
 
     private val cache = LruCache<String, Bitmap>(6)
 
+    private val results = LinkedHashMap<String, String>()
+    private val _status = MutableStateFlow("")
+    val status: StateFlow<String> = _status.asStateFlow()
+
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -25,42 +35,97 @@ object LogoLoader {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    fun load(url: String): Bitmap? {
-        if (url.isBlank()) return null
-        cache.get(url)?.let { return it }
+    @Synchronized
+    private fun report(slot: String, text: String) {
+        results[slot] = text
+        _status.value = results.entries.joinToString(" · ") { "${it.key}: ${it.value}" }
+    }
+
+    fun load(url: String, slot: String): Bitmap? {
+        if (url.isBlank()) {
+            report(slot, "ESPN sent no logo")
+            return null
+        }
+        cache.get(url)?.let {
+            report(slot, "ok")
+            return it
+        }
 
         var current = url
 
         for (hop in 0..3) {
-            val httpUrl = current.toHttpUrlOrNull() ?: return null
-            if (!httpUrl.isHttps || !isAllowedHost(httpUrl.host)) return null
+            val parsed = current.toHttpUrlOrNull()
+            if (parsed == null) {
+                report(slot, "bad URL")
+                return null
+            }
+
+            val httpUrl = if (parsed.isHttps) {
+                parsed
+            } else {
+                parsed.newBuilder().scheme("https").build()
+            }
+
+            if (!isAllowedHost(httpUrl.host)) {
+                report(slot, "blocked host ${httpUrl.host}")
+                return null
+            }
 
             try {
-                client.newCall(Request.Builder().url(httpUrl).get().build()).execute().use { response ->
+                val request = Request.Builder()
+                    .url(httpUrl)
+                    .header("Accept", "image/*")
+                    .get()
+                    .build()
+
+                client.newCall(request).execute().use { response ->
                     if (response.isRedirect) {
-                        current = response.header("Location")
-                            ?.let { httpUrl.resolve(it) }
-                            ?.toString()
-                            ?: return null
+                        val next = response.header("Location")?.let { httpUrl.resolve(it) }
+                        if (next == null) {
+                            report(slot, "bad redirect")
+                            return null
+                        }
+                        current = next.toString()
                     } else {
-                        if (!response.isSuccessful) return null
-                        val body = response.body ?: return null
-                        if (body.contentLength() > MAX_BYTES) return null
+                        if (!response.isSuccessful) {
+                            report(slot, "HTTP ${response.code}")
+                            return null
+                        }
+                        val body = response.body
+                        if (body == null) {
+                            report(slot, "empty response")
+                            return null
+                        }
+                        if (body.contentLength() > MAX_BYTES) {
+                            report(slot, "too large")
+                            return null
+                        }
 
                         val source = body.source()
                         source.request(MAX_BYTES + 1)
-                        if (source.buffer.size > MAX_BYTES) return null
+                        if (source.buffer.size > MAX_BYTES) {
+                            report(slot, "too large")
+                            return null
+                        }
 
-                        val bitmap = decode(source.buffer.readByteArray()) ?: return null
+                        val bitmap = decode(source.buffer.readByteArray())
+                        if (bitmap == null) {
+                            report(slot, "unreadable image")
+                            return null
+                        }
+
                         cache.put(url, bitmap)
+                        report(slot, "ok")
                         return bitmap
                     }
                 }
             } catch (_: IOException) {
+                report(slot, "network error")
                 return null
             }
         }
 
+        report(slot, "too many redirects")
         return null
     }
 
@@ -70,6 +135,10 @@ object LogoLoader {
     }
 
     private fun decode(bytes: ByteArray): Bitmap? {
+        return decodeRaster(bytes) ?: decodeSvg(bytes)
+    }
+
+    private fun decodeRaster(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -81,5 +150,28 @@ object LogoLoader {
 
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    private fun decodeSvg(bytes: ByteArray): Bitmap? {
+        return try {
+            val svg = SVG.getFromInputStream(ByteArrayInputStream(bytes))
+            val width = svg.documentWidth
+            val height = svg.documentHeight
+            if (svg.documentViewBox == null && width > 0f && height > 0f) {
+                svg.setDocumentViewBox(0f, 0f, width, height)
+            }
+            svg.setDocumentWidth(TARGET_PIXELS.toFloat())
+            svg.setDocumentHeight(TARGET_PIXELS.toFloat())
+
+            val bitmap = Bitmap.createBitmap(
+                TARGET_PIXELS,
+                TARGET_PIXELS,
+                Bitmap.Config.ARGB_8888
+            )
+            svg.renderToCanvas(Canvas(bitmap))
+            bitmap
+        } catch (_: Exception) {
+            null
+        }
     }
 }

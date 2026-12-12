@@ -49,6 +49,14 @@ class DynamicIslandView(context: Context) : View(context) {
     val shape = RectF()
     var cutoutRect: RectF? = null
 
+    var alignPreview = false
+
+    private val alignPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = android.graphics.Color.RED
+    }
+
     var compactAlpha = 1f
     var expandedAlpha = 0f
     var expandedScale = 1f
@@ -165,6 +173,9 @@ class DynamicIslandView(context: Context) : View(context) {
             min(shape.width(), shape.height()) / 2f
         )
         canvas.drawRoundRect(shape, radius, radius, shapePaint)
+        if (alignPreview) {
+            canvas.drawRoundRect(shape, radius, radius, alignPaint)
+        }
 
         val data = snapshot ?: return
         val now = SystemClock.uptimeMillis()

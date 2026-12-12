@@ -16,6 +16,20 @@ object IslandState {
     private val _snapshot = MutableStateFlow<FantasySnapshot?>(null)
     val snapshot: StateFlow<FantasySnapshot?> = _snapshot.asStateFlow()
 
+    private val _alignPreview = MutableStateFlow(false)
+    val alignPreview: StateFlow<Boolean> = _alignPreview.asStateFlow()
+
+    private val _layoutVersion = MutableStateFlow(0)
+    val layoutVersion: StateFlow<Int> = _layoutVersion.asStateFlow()
+
+    fun setAlignPreview(on: Boolean) {
+        _alignPreview.value = on
+    }
+
+    fun notifyLayoutChanged() {
+        _layoutVersion.value = _layoutVersion.value + 1
+    }
+
     fun startTracking() {
         _trackingActive.value = true
     }
