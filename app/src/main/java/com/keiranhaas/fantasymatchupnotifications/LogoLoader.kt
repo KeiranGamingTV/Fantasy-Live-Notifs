@@ -88,7 +88,10 @@ object LogoLoader {
                         current = next.toString()
                     } else {
                         if (!response.isSuccessful) {
-                            report(slot, "HTTP ${response.code}")
+                            report(
+                                slot,
+                                "HTTP ${response.code} ${httpUrl.host}${httpUrl.encodedPath.take(80)}"
+                            )
                             return null
                         }
                         val body = response.body
