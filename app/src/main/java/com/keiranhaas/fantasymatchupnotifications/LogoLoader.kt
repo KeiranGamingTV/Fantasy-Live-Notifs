@@ -19,6 +19,7 @@ object LogoLoader {
 
     private const val MAX_BYTES = 2_000_000L
     private const val TARGET_PIXELS = 256
+    private const val COOKIE_HOST = "mystique-api.fantasy.espn.com"
 
     private val allowedSuffixes = listOf("espncdn.com", "espn.com", "espn.net")
 
@@ -41,7 +42,7 @@ object LogoLoader {
         _status.value = results.entries.joinToString(" · ") { "${it.key}: ${it.value}" }
     }
 
-    fun load(url: String, slot: String): Bitmap? {
+    fun load(url: String, slot: String, session: EspnSession?): Bitmap? {
         if (url.isBlank()) {
             report(slot, "ESPN sent no logo")
             return null
@@ -72,11 +73,16 @@ object LogoLoader {
             }
 
             try {
-                val request = Request.Builder()
+                val builder = Request.Builder()
                     .url(httpUrl)
                     .header("Accept", "*/*")
                     .get()
-                    .build()
+
+                if (session != null && httpUrl.host == COOKIE_HOST) {
+                    builder.header("Cookie", "espn_s2=${session.espnS2}; SWID=${session.swid}")
+                }
+
+                val request = builder.build()
 
                 client.newCall(request).execute().use { response ->
                     if (response.isRedirect) {

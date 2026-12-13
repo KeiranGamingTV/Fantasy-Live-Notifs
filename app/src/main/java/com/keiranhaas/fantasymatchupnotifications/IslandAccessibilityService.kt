@@ -69,9 +69,14 @@ class IslandAccessibilityService : AccessibilityService() {
 
         logoJob?.cancel()
         logoJob = scope?.launch {
-            val mine = withContext(Dispatchers.IO) { LogoLoader.load(snapshot.myLogoUrl, "Mine") }
+            val session = withContext(Dispatchers.IO) {
+                SecureSessionStore(applicationContext).getSession()
+            }
+            val mine = withContext(Dispatchers.IO) {
+                LogoLoader.load(snapshot.myLogoUrl, "Mine", session)
+            }
             val opponent = withContext(Dispatchers.IO) {
-                LogoLoader.load(snapshot.opponentLogoUrl, "Opponent")
+                LogoLoader.load(snapshot.opponentLogoUrl, "Opponent", session)
             }
 
             if (mine == null && opponent == null) {
