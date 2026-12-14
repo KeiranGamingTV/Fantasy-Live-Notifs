@@ -33,14 +33,19 @@ class IslandAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
 
         teardown()
+        IslandState.setDisplayMode(AppPrefs(this).displayMode)
 
         val islandController = IslandWindowController(this)
         controller = islandController
 
         scope = MainScope().also { mainScope ->
             mainScope.launch {
-                combine(IslandState.trackingActive, IslandState.snapshot) { active, snapshot ->
-                    if (active) snapshot else null
+                combine(
+                    IslandState.trackingActive,
+                    IslandState.snapshot,
+                    IslandState.displayMode
+                ) { active, snapshot, mode ->
+                    if (active && mode == DisplayMode.ISLAND) snapshot else null
                 }.collect { snapshot ->
                     if (snapshot == null) {
                         loadedLogoKey = ""

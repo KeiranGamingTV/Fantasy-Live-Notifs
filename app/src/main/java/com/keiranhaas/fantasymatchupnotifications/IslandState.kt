@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class DisplayMode { ISLAND, LIVE_UPDATE }
+
 object IslandState {
 
     private val _trackingActive = MutableStateFlow(false)
@@ -15,6 +17,13 @@ object IslandState {
 
     private val _snapshot = MutableStateFlow<FantasySnapshot?>(null)
     val snapshot: StateFlow<FantasySnapshot?> = _snapshot.asStateFlow()
+
+    private val _displayMode = MutableStateFlow(DisplayMode.ISLAND)
+    val displayMode: StateFlow<DisplayMode> = _displayMode.asStateFlow()
+
+    fun setDisplayMode(mode: DisplayMode) {
+        _displayMode.value = mode
+    }
 
     private val _alignPreview = MutableStateFlow(false)
     val alignPreview: StateFlow<Boolean> = _alignPreview.asStateFlow()

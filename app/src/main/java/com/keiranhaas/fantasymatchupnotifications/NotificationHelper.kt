@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
+import com.keiranhaas.fantasymatchupnotifications.model.statusLabel
 
 class NotificationHelper(
     private val context: Context
@@ -114,9 +115,18 @@ class NotificationHelper(
                         android.app.PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-        val scoreText =
-            "${formatScore(snapshot.myScore)}  •  " +
-                    "${formatScore(snapshot.opponentScore)}"
+        val titleText = if (snapshot.hasOpponent) {
+            "${snapshot.myTeamAbbrev} ${formatScore(snapshot.myScore)} – " +
+                    "${formatScore(snapshot.opponentScore)} ${snapshot.opponentTeamAbbrev}"
+        } else {
+            snapshot.myTeamName
+        }
+
+        val chipText = if (snapshot.hasOpponent) {
+            "${snapshot.myScore.toInt()}-${snapshot.opponentScore.toInt()}".take(7)
+        } else {
+            "OFF"
+        }
 
         val detailText =
             buildString {
@@ -155,12 +165,9 @@ class NotificationHelper(
             .setSmallIcon(
                 R.drawable.ic_stat_fantasy
             )
-            .setContentTitle(
-                "Fantasy Matchup"
-            )
-            .setContentText(
-                scoreText
-            )
+            .setContentTitle(titleText)
+            .setContentText(snapshot.statusLabel())
+            .setShortCriticalText(chipText)
             .setSubText(
                 "Week ${snapshot.matchupPeriod} • " +
                         snapshot.opponentTeamName

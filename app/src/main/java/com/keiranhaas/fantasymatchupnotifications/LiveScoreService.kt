@@ -22,6 +22,7 @@ import android.os.PowerManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 
 class LiveScoreService : Service() {
 
@@ -49,6 +50,8 @@ class LiveScoreService : Service() {
     private var pollingJob: Job? = null
     private var lastPollFailed = false
     private val screenOn = MutableStateFlow(true)
+    private var lastSnapshot: FantasySnapshot? = null
+    private var modeJob: Job? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -74,6 +77,7 @@ class LiveScoreService : Service() {
         )
         notificationHelper = NotificationHelper(this)
         prefs = AppPrefs(this)
+        IslandState.setDisplayMode(prefs.displayMode)
         val sessionStore = SecureSessionStore(this)
         repository = FantasyRepository(
             api = EspnApiClient(sessionStore),
@@ -103,6 +107,10 @@ class LiveScoreService : Service() {
         }
 
         IslandState.startTracking()
+
+        modeJob = serviceScope.launch {
+            IslandState.displayMode.collect { renderNotification() }
+        }
 
         pollingJob = serviceScope.launch {
             while (isActive) {
@@ -134,10 +142,12 @@ class LiveScoreService : Service() {
             )
 
             IslandState.publish(snapshot)
+            lastSnapshot = snapshot
 
-            if (lastPollFailed) {
-                lastPollFailed = false
-                notificationHelper.showTracking()
+            val wasFailed = lastPollFailed
+            lastPollFailed = false
+            if (wasFailed || IslandState.displayMode.value == DisplayMode.LIVE_UPDATE) {
+                renderNotification()
             }
 
             return when (snapshot.state) {
@@ -158,6 +168,15 @@ class LiveScoreService : Service() {
         return LIVE_POLL_MS
     }
 
+    private fun renderNotification() {
+        val snapshot = lastSnapshot ?: return
+        if (IslandState.displayMode.value == DisplayMode.LIVE_UPDATE) {
+            notificationHelper.show(snapshot)
+        } else {
+            notificationHelper.showTracking()
+        }
+    }
+
     private fun showFailure(message: String) {
         lastPollFailed = true
         notificationHelper.showError(message)
@@ -166,6 +185,9 @@ class LiveScoreService : Service() {
     private fun stopTracking(keepNotification: Boolean = false) {
         pollingJob?.cancel()
         pollingJob = null
+        modeJob?.cancel()
+        modeJob = null
+        lastSnapshot = null
 
         IslandState.stopTracking()
 

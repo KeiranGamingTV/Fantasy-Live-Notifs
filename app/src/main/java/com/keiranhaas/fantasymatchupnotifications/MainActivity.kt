@@ -58,11 +58,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import kotlin.math.roundToInt
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.app.NotificationManager
+import android.content.Context
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        IslandState.setDisplayMode(AppPrefs(this).displayMode)
 
         setContent {
             FantasyLiveNotifsTheme {
@@ -85,6 +89,7 @@ private fun FantasyLiveNotifsApp(
     val leagueOptions by viewModel.leagueOptions.collectAsStateWithLifecycle()
 
     val liveTracking by IslandState.trackingActive.collectAsStateWithLifecycle()
+    val displayMode by IslandState.displayMode.collectAsStateWithLifecycle()
     var islandEnabled by remember { mutableStateOf(IslandState.isServiceEnabled(context)) }
     var startAfterPermission by remember { mutableStateOf(false) }
 
@@ -166,7 +171,7 @@ private fun FantasyLiveNotifsApp(
                     }
                 }
 
-                if (snapshot != null && !islandEnabled) {
+                if (snapshot != null && !islandEnabled && displayMode == DisplayMode.ISLAND) {
                     IslandSetupCard(
                         onOpenAccessibility = {
                             context.startActivity(
@@ -208,7 +213,17 @@ private fun FantasyLiveNotifsApp(
                         }
                     )
 
-                    IslandSettingsCard(liveTracking = liveTracking)
+                    DisplayModeCard(
+                        displayMode = displayMode,
+                        onSelect = {
+                            AppPrefs(context).displayMode = it
+                            IslandState.setDisplayMode(it)
+                        }
+                    )
+
+                    if (displayMode == DisplayMode.ISLAND) {
+                        IslandSettingsCard(liveTracking = liveTracking)
+                    }
                 }
 
                 OutlinedButton(
@@ -361,7 +376,7 @@ private fun LiveTrackingCard(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Show your live matchup in the island around your camera. Tap it to expand."
+                    "Show your live matchup. Choose below whether it appears in the island around your camera or as a live notification."
                 )
             }
 
@@ -655,5 +670,90 @@ private fun AdjustRow(
             valueRange = -limit.toFloat()..limit.toFloat(),
             steps = limit * 2 - 1
         )
+    }
+}
+
+private fun canPostLiveUpdates(context: Context): Boolean {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            context.getSystemService(NotificationManager::class.java)
+                .canPostPromotedNotifications()
+}
+
+@Composable
+private fun DisplayModeCard(
+    displayMode: DisplayMode,
+    onSelect: (DisplayMode) -> Unit
+) {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(canPostLiveUpdates(context)) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        allowed = canPostLiveUpdates(context)
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Where to show scores",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    DisplayMode.ISLAND to "Dynamic Island",
+                    DisplayMode.LIVE_UPDATE to "Live notification"
+                ).forEach { (option, label) ->
+                    if (displayMode == option) {
+                        Button(
+                            onClick = { onSelect(option) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(label) }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onSelect(option) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(label) }
+                    }
+                }
+            }
+
+            if (displayMode == DisplayMode.LIVE_UPDATE) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
+                    Text(
+                        "Live notifications need Android 16 or newer. You'll get a regular notification instead.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else if (!allowed) {
+                    Text(
+                        "Android has Live notifications turned off for this app.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_APP_PROMOTED_NOTIFICATIONS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Allow Live notifications")
+                    }
+                } else {
+                    Text(
+                        "Your score shows as a chip in the status bar and at the top of your notifications.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
     }
 }

@@ -98,6 +98,14 @@ class AppPrefs(
             preferences.edit().putString("camera_side", value.name).apply()
         }
 
+    var displayMode: DisplayMode
+        get() = runCatching {
+            DisplayMode.valueOf(preferences.getString("display_mode", null) ?: "ISLAND")
+        }.getOrDefault(DisplayMode.ISLAND)
+        set(value) {
+            preferences.edit().putString("display_mode", value.name).apply()
+        }
+
     fun clearLeague() {
         preferences.edit()
             .remove("league_id")
