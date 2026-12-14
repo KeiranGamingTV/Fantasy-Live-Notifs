@@ -28,6 +28,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
+enum class CameraSide { LEFT, CENTER, RIGHT }
+
 class DynamicIslandView(context: Context) : View(context) {
 
     companion object {
@@ -47,7 +49,9 @@ class DynamicIslandView(context: Context) : View(context) {
     val compactRect = RectF()
     val expandedRect = RectF()
     val shape = RectF()
-    var cutoutRect: RectF? = null
+    val cameraRect = RectF()
+    var cameraSide = CameraSide.CENTER
+    var cameraBlock = 0f
 
     var alignPreview = false
 
@@ -205,13 +209,15 @@ class DynamicIslandView(context: Context) : View(context) {
         val radius = compactLogoSize / 2f
         val cy = r.centerY()
         val baseline = centeredBaseline(compactPaint, cy)
+        val leftEdge = r.left + if (cameraSide == CameraSide.LEFT) cameraBlock else compactInset
+        val rightEdge = r.right - if (cameraSide == CameraSide.RIGHT) cameraBlock else compactInset
 
         drawLogo(
             canvas,
             myLogo,
             myShader,
             data.myTeamAbbrev,
-            r.left + compactInset + radius,
+            leftEdge + radius,
             cy,
             radius,
             alpha
@@ -219,14 +225,22 @@ class DynamicIslandView(context: Context) : View(context) {
 
         if (!data.hasOpponent) {
             compactPaint.textAlign = Paint.Align.RIGHT
-            drawText(canvas, compactRightText(data), r.right - compactPadding, baseline, compactPaint, MUTED, alpha)
+            drawText(
+                canvas,
+                compactRightText(data),
+                rightEdge - (compactPadding - compactInset),
+                baseline,
+                compactPaint,
+                MUTED,
+                alpha
+            )
             return
         }
 
         myRoll.draw(
             canvas,
             compactPaint,
-            r.left + compactInset + compactLogoSize + dp(6f),
+            leftEdge + compactLogoSize + dp(6f),
             baseline,
             Paint.Align.LEFT,
             data.myScore,
@@ -240,7 +254,7 @@ class DynamicIslandView(context: Context) : View(context) {
             opponentLogo,
             opponentShader,
             data.opponentTeamAbbrev,
-            r.right - compactInset - radius,
+            rightEdge - radius,
             cy,
             radius,
             alpha
@@ -249,7 +263,7 @@ class DynamicIslandView(context: Context) : View(context) {
         opponentRoll.draw(
             canvas,
             compactPaint,
-            r.right - compactInset - compactLogoSize - dp(6f),
+            rightEdge - compactLogoSize - dp(6f),
             baseline,
             Paint.Align.RIGHT,
             data.opponentScore,
@@ -262,28 +276,46 @@ class DynamicIslandView(context: Context) : View(context) {
     private fun drawExpanded(canvas: Canvas, r: RectF, data: FantasySnapshot, alpha: Float, now: Long) {
         val padX = dp(20f)
         val compactHeight = compactRect.height()
-        val hole = cutoutRect
-
         val headerBaseline = centeredBaseline(smallPaint, r.top + compactHeight / 2f)
-        val headerLeftLimit = (hole?.left ?: r.centerX()) - dp(10f)
-        val headerRightStart = (hole?.right ?: r.centerX()) + dp(10f)
+        val camLeft = cameraRect.left - dp(10f)
+        val camRight = cameraRect.right + dp(10f)
+
+        val periodLeft: Float
+        val leagueRight: Float
+        val periodMax: Float
+        when (cameraSide) {
+            CameraSide.LEFT -> {
+                periodLeft = camRight
+                leagueRight = r.right - padX
+                periodMax = (leagueRight - periodLeft) * 0.5f
+            }
+            CameraSide.RIGHT -> {
+                periodLeft = r.left + padX
+                leagueRight = camLeft
+                periodMax = (leagueRight - periodLeft) * 0.5f
+            }
+            CameraSide.CENTER -> {
+                periodLeft = r.left + padX
+                leagueRight = r.right - padX
+                periodMax = camLeft - periodLeft
+            }
+        }
 
         smallPaint.textAlign = Paint.Align.LEFT
-        drawText(
-            canvas,
-            ellipsize(data.shortPeriodLabel(), smallPaint, headerLeftLimit - (r.left + padX)),
-            r.left + padX,
-            headerBaseline,
-            smallPaint,
-            MUTED,
-            alpha
-        )
+        val periodText = ellipsize(data.shortPeriodLabel(), smallPaint, periodMax)
+        drawText(canvas, periodText, periodLeft, headerBaseline, smallPaint, MUTED, alpha)
+
+        val leagueMax = if (cameraSide == CameraSide.CENTER) {
+            leagueRight - camRight
+        } else {
+            leagueRight - (periodLeft + smallPaint.measureText(periodText.toString()) + dp(12f))
+        }
 
         smallPaint.textAlign = Paint.Align.RIGHT
         drawText(
             canvas,
-            ellipsize(data.leagueName, smallPaint, (r.right - padX) - headerRightStart),
-            r.right - padX,
+            ellipsize(data.leagueName, smallPaint, leagueMax),
+            leagueRight,
             headerBaseline,
             smallPaint,
             MUTED,

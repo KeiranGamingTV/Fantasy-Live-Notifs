@@ -90,6 +90,14 @@ class AppPrefs(
             preferences.edit().putInt("island_height_adjust", value).apply()
         }
 
+    var cameraSide: CameraSide
+        get() = runCatching {
+            CameraSide.valueOf(preferences.getString("camera_side", null) ?: "CENTER")
+        }.getOrDefault(CameraSide.CENTER)
+        set(value) {
+            preferences.edit().putString("camera_side", value.name).apply()
+        }
+
     fun clearLeague() {
         preferences.edit()
             .remove("league_id")

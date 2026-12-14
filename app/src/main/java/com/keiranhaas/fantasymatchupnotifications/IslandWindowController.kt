@@ -414,24 +414,50 @@ class IslandWindowController(
             ?.takeIf { !it.isEmpty }
             ?.let { RectF(it) }
 
+        val prefs = AppPrefs(service)
+        val side = prefs.cameraSide
+
         val edge = islandView.dp(8f)
         val verticalGap = islandView.dp(2f)
         val compactHeight = max(islandView.dp(20f), statusBar - verticalGap * 2f)
-        val prefs = AppPrefs(service)
-        val centerX = (hole?.centerX() ?: (screenWidth / 2f)) + prefs.islandOffsetX
+
+        val holeCenterX = hole?.centerX()
+        val baseCenterX = when (side) {
+            CameraSide.LEFT ->
+                holeCenterX?.takeIf { it < screenWidth / 3f } ?: islandView.dp(32f)
+            CameraSide.RIGHT ->
+                holeCenterX?.takeIf { it > screenWidth * 2f / 3f }
+                    ?: (screenWidth - islandView.dp(32f))
+            CameraSide.CENTER -> holeCenterX ?: (screenWidth / 2f)
+        }
+        val centerX = baseCenterX + prefs.islandOffsetX
 
         islandView.setCompactHeight(compactHeight)
 
+        val baseDiameter = hole?.let { min(min(it.width(), it.height()), compactHeight) }
+            ?: islandView.dp(12f)
+        val hiddenWidth = max(2f, baseDiameter + prefs.islandWidthAdjust)
+        val hiddenHeight = max(2f, baseDiameter + prefs.islandHeightAdjust)
+
+        val sideWidth = islandView.compactSideWidth(snapshot)
+        val cameraBlock = hiddenWidth + islandView.dp(12f)
         val holeWidth = hole?.width()?.coerceAtMost(compactHeight) ?: islandView.dp(12f)
-        val gap = holeWidth + islandView.dp(6f)
+
         val compactWidth = min(
-            gap + islandView.compactSideWidth(snapshot) * 2f,
+            if (side == CameraSide.CENTER) {
+                holeWidth + islandView.dp(6f) + sideWidth * 2f
+            } else {
+                sideWidth * 2f - islandView.dp(3f) + cameraBlock
+            },
             screenWidth - edge * 2f
         )
 
         val compactTop = verticalGap + prefs.islandOffsetY
-        val compactLeft = (centerX - compactWidth / 2f)
-            .coerceIn(edge, screenWidth - edge - compactWidth)
+        val compactLeft = when (side) {
+            CameraSide.CENTER -> centerX - compactWidth / 2f
+            CameraSide.LEFT -> centerX - hiddenWidth / 2f - islandView.dp(6f)
+            CameraSide.RIGHT -> centerX + hiddenWidth / 2f + islandView.dp(6f) - compactWidth
+        }.coerceIn(edge, screenWidth - edge - compactWidth)
 
         islandView.compactRect.set(
             compactLeft,
@@ -442,8 +468,11 @@ class IslandWindowController(
 
         val expandedWidth = min(screenWidth - edge * 2f, islandView.dp(420f))
         val expandedHeight = compactHeight + islandView.dp(112f)
-        val expandedLeft = (centerX - expandedWidth / 2f)
-            .coerceIn(edge, screenWidth - edge - expandedWidth)
+        val expandedLeft = when (side) {
+            CameraSide.CENTER -> centerX - expandedWidth / 2f
+            CameraSide.LEFT -> compactLeft
+            CameraSide.RIGHT -> compactLeft + compactWidth - expandedWidth
+        }.coerceIn(edge, screenWidth - edge - expandedWidth)
 
         islandView.expandedRect.set(
             expandedLeft,
@@ -452,10 +481,6 @@ class IslandWindowController(
             compactTop + expandedHeight
         )
 
-        val baseDiameter = hole?.let { min(min(it.width(), it.height()), compactHeight) }
-            ?: islandView.dp(12f)
-        val hiddenWidth = max(2f, baseDiameter + prefs.islandWidthAdjust)
-        val hiddenHeight = max(2f, baseDiameter + prefs.islandHeightAdjust)
         val hiddenCenterY = (hole?.centerY() ?: islandView.compactRect.centerY()) +
                 prefs.islandOffsetY
         hiddenRect.set(
@@ -465,7 +490,9 @@ class IslandWindowController(
             hiddenCenterY + hiddenHeight / 2f
         )
 
-        islandView.cutoutRect = hole
+        islandView.cameraSide = side
+        islandView.cameraBlock = cameraBlock
+        islandView.cameraRect.set(hiddenRect)
     }
 
     private fun startFrames() {

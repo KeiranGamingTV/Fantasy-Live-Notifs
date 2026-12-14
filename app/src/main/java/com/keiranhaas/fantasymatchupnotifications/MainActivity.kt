@@ -510,6 +510,7 @@ private fun IslandSettingsCard(liveTracking: Boolean) {
     var offsetY by remember { mutableIntStateOf(prefs.islandOffsetY) }
     var widthAdjust by remember { mutableIntStateOf(prefs.islandWidthAdjust) }
     var heightAdjust by remember { mutableIntStateOf(prefs.islandHeightAdjust) }
+    var cameraSide by remember { mutableStateOf(prefs.cameraSide) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -540,6 +541,31 @@ private fun IslandSettingsCard(liveTracking: Boolean) {
                     enabled = liveTracking,
                     onCheckedChange = { IslandState.setAlignPreview(it) }
                 )
+            }
+
+            Text("Camera position", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    CameraSide.LEFT to "Left",
+                    CameraSide.CENTER to "Center",
+                    CameraSide.RIGHT to "Right"
+                ).forEach { (option, label) ->
+                    val choose = {
+                        cameraSide = option
+                        prefs.cameraSide = option
+                        IslandState.notifyLayoutChanged()
+                    }
+                    if (cameraSide == option) {
+                        Button(onClick = choose, modifier = Modifier.weight(1f)) { Text(label) }
+                    } else {
+                        OutlinedButton(onClick = choose, modifier = Modifier.weight(1f)) {
+                            Text(label)
+                        }
+                    }
+                }
             }
 
             HorizontalDivider()
