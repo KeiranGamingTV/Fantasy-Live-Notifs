@@ -338,6 +338,7 @@ class NotificationHelper(
 
         return Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_fantasy)
+            .setColor(Color.rgb(100, 181, 246))
             .setContentTitle(
                 if (snapshot.hasOpponent) {
                     "${snapshot.myTeamName}  ${formatScore(snapshot.myScore)}"
@@ -432,6 +433,7 @@ class NotificationHelper(
 
         return Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_fantasy)
+            .setColor(Color.rgb(100, 181, 246))
             .setSubText("${snapshot.shortPeriodLabel()} · ${snapshot.statusLabel()}")
             .setLargeIcon(largeIcon)
             .setStyle(style)
