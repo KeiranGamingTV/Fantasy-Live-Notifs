@@ -737,11 +737,18 @@ private fun DisplayModeCard(
                     )
                     Button(
                         onClick = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_MANAGE_APP_PROMOTED_NOTIFICATIONS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
+                            val promoted = Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS")
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            try {
+                                context.startActivity(promoted)
+                            } catch (_: Exception) {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
