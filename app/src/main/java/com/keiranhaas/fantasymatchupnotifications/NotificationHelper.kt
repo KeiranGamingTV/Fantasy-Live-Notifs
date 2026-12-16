@@ -227,8 +227,7 @@ class NotificationHelper(
         )
     }
 
-    private fun circle(source: Bitmap): Bitmap {
-        val size = 96
+    private fun circle(source: Bitmap, size: Int = 96): Bitmap {
         val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val scale = size.toFloat() / minOf(source.width, source.height)
         val shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -243,6 +242,27 @@ class NotificationHelper(
         )
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
         Canvas(output).drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        return output
+    }
+
+    private fun pair(mine: Bitmap?, opponent: Bitmap?): Bitmap {
+        val size = 192
+        val diameter = 128
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(20, 24, 40) }
+
+        opponent?.let {
+            val offset = (size - diameter).toFloat()
+            canvas.drawCircle(offset + diameter / 2f, offset + diameter / 2f, diameter / 2f + 4f, ring)
+            canvas.drawBitmap(circle(it, diameter), offset, offset, null)
+        }
+
+        mine?.let {
+            canvas.drawCircle(diameter / 2f, diameter / 2f, diameter / 2f + 4f, ring)
+            canvas.drawBitmap(circle(it, diameter), 0f, 0f, null)
+        }
+
         return output
     }
 
@@ -302,18 +322,34 @@ class NotificationHelper(
             )
             .setProgress(share)
 
-        myLogo?.let { style.setProgressStartIcon(Icon.createWithBitmap(circle(it))) }
-        opponentLogo?.let { style.setProgressEndIcon(Icon.createWithBitmap(circle(it))) }
+        val largeIcon = if (myLogo != null || opponentLogo != null) {
+            pair(myLogo, opponentLogo)
+        } else {
+            null
+        }
 
         return Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_fantasy)
-            .setContentTitle(titleText)
+            .setContentTitle(
+                if (snapshot.hasOpponent) {
+                    "${snapshot.myTeamName}  ${formatScore(snapshot.myScore)}"
+                } else {
+                    snapshot.myTeamName
+                }
+            )
+            .setSubText(
+                if (snapshot.hasOpponent) {
+                    "${snapshot.opponentTeamName}  ${formatScore(snapshot.opponentScore)}"
+                } else {
+                    snapshot.shortPeriodLabel()
+                }
+            )
             .setContentText(
                 "${snapshot.statusLabel()} · Projected " +
                         "${formatScore(snapshot.myProjectedScore)} • " +
                         formatScore(snapshot.opponentProjectedScore)
             )
-            .setSubText("${snapshot.shortPeriodLabel()} · ${snapshot.leagueName}")
+            .setLargeIcon(largeIcon)
             .setStyle(style)
             .setContentIntent(openIntent)
             .addAction(
