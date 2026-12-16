@@ -60,6 +60,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import android.app.NotificationManager
 import android.content.Context
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -691,6 +692,16 @@ private fun DisplayModeCard(
         allowed = canPostLiveUpdates(context)
     }
 
+    var promotion by remember { mutableStateOf("") }
+
+    LaunchedEffect(displayMode) {
+        val helper = NotificationHelper(context)
+        while (true) {
+            promotion = helper.promotionStatus()
+            delay(2000)
+        }
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(20.dp),
@@ -760,6 +771,11 @@ private fun DisplayModeCard(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
+
+                Text(
+                    "Status: $promotion",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }

@@ -8,6 +8,12 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.keiranhaas.fantasymatchupnotifications.model.FantasySnapshot
 import com.keiranhaas.fantasymatchupnotifications.model.statusLabel
+import android.app.Notification
+import android.graphics.Color
+import android.graphics.drawable.Icon
+import androidx.annotation.RequiresApi
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 class NotificationHelper(
     private val context: Context
@@ -81,6 +87,10 @@ class NotificationHelper(
     fun buildNotification(
         snapshot: FantasySnapshot
     ): android.app.Notification {
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            return buildLiveUpdate(snapshot)
+        }
 
         val mainIntent =
             Intent(
@@ -205,6 +215,104 @@ class NotificationHelper(
             NOTIFICATION_ID,
             buildNotification(snapshot)
         )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun buildLiveUpdate(snapshot: FantasySnapshot): Notification {
+        val openIntent = android.app.PendingIntent.getActivity(
+            context,
+            1,
+            Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE or
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val stopIntent = android.app.PendingIntent.getService(
+            context,
+            2,
+            Intent(context, LiveScoreService::class.java).apply {
+                action = LiveScoreService.ACTION_STOP
+            },
+            android.app.PendingIntent.FLAG_IMMUTABLE or
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val titleText = if (snapshot.hasOpponent) {
+            "${snapshot.myTeamAbbrev} ${formatScore(snapshot.myScore)} – " +
+                    "${formatScore(snapshot.opponentScore)} ${snapshot.opponentTeamAbbrev}"
+        } else {
+            snapshot.myTeamName
+        }
+
+        val chipText = if (snapshot.hasOpponent) {
+            "${snapshot.myScore.toInt()}-${snapshot.opponentScore.toInt()}".take(7)
+        } else {
+            "OFF"
+        }
+
+        val total = snapshot.myScore + snapshot.opponentScore
+        val share = if (total > 0.0) {
+            ((snapshot.myScore / total) * 100.0).roundToInt().coerceIn(0, 100)
+        } else {
+            50
+        }
+
+        val style = Notification.ProgressStyle()
+            .setStyledByProgress(false)
+            .setProgressSegments(
+                listOf(
+                    Notification.ProgressStyle.Segment(max(share, 1))
+                        .setColor(Color.rgb(100, 181, 246)),
+                    Notification.ProgressStyle.Segment(max(100 - share, 1))
+                        .setColor(Color.rgb(255, 69, 58))
+                )
+            )
+            .setProgress(share)
+
+        return Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_fantasy)
+            .setContentTitle(titleText)
+            .setContentText(snapshot.statusLabel())
+            .setSubText(
+                "Projected ${formatScore(snapshot.myProjectedScore)} • " +
+                        formatScore(snapshot.opponentProjectedScore)
+            )
+            .setStyle(style)
+            .setContentIntent(openIntent)
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, R.drawable.ic_stat_fantasy),
+                    "Stop",
+                    stopIntent
+                ).build()
+            )
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setShowWhen(false)
+            .setShortCriticalText(chipText)
+            .setRequestPromotedOngoing(true)
+            .build()
+    }
+
+    fun promotionStatus(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
+            return "Android 16 or newer is required"
+        }
+
+        val active = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID }
+            ?: return "No notification is showing"
+
+        val notification = active.notification
+        return when {
+            notification.flags and Notification.FLAG_PROMOTED_ONGOING != 0 ->
+                "Android promoted it"
+            !notification.hasPromotableCharacteristics() ->
+                "Android says it doesn't meet the Live Update requirements"
+            else ->
+                "It meets the requirements, but Android hasn't promoted it"
+        }
     }
 
     fun showTracking() {
