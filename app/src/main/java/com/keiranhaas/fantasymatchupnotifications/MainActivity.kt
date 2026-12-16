@@ -718,8 +718,9 @@ private fun DisplayModeCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
-                    DisplayMode.ISLAND to "Dynamic Island",
-                    DisplayMode.LIVE_UPDATE to "Live notification"
+                    DisplayMode.ISLAND to "Island",
+                    DisplayMode.LIVE_UPDATE to "Live",
+                    DisplayMode.LIVE_METRICS to "Scoreboard"
                 ).forEach { (option, label) ->
                     if (displayMode == option) {
                         Button(
@@ -735,7 +736,13 @@ private fun DisplayModeCard(
                 }
             }
 
-            if (displayMode == DisplayMode.LIVE_UPDATE) {
+            if (displayMode != DisplayMode.ISLAND) {
+                if (displayMode == DisplayMode.LIVE_METRICS && Build.VERSION.SDK_INT < 37) {
+                    Text(
+                        "The scoreboard layout needs Android 17. You'll get the standard Live notification instead.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
                     Text(
                         "Live notifications need Android 16 or newer. You'll get a regular notification instead.",

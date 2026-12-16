@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class DisplayMode { ISLAND, LIVE_UPDATE }
+enum class DisplayMode { ISLAND, LIVE_UPDATE, LIVE_METRICS }
 
 object IslandState {
 

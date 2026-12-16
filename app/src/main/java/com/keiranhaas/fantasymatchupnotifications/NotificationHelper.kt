@@ -93,10 +93,17 @@ class NotificationHelper(
     fun buildNotification(
         snapshot: FantasySnapshot,
         myLogo: Bitmap? = null,
-        opponentLogo: Bitmap? = null
+        opponentLogo: Bitmap? = null,
+        metrics: Boolean = false
     ): android.app.Notification {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            if (metrics && Build.VERSION.SDK_INT >= 37) {
+                val built = runCatching {
+                    buildMetricUpdate(snapshot, myLogo, opponentLogo)
+                }.getOrNull()
+                if (built != null) return built
+            }
             return buildLiveUpdate(snapshot, myLogo, opponentLogo)
         }
 
@@ -219,11 +226,12 @@ class NotificationHelper(
     fun show(
         snapshot: FantasySnapshot,
         myLogo: Bitmap? = null,
-        opponentLogo: Bitmap? = null
+        opponentLogo: Bitmap? = null,
+        metrics: Boolean = false
     ) {
         manager.notify(
             NOTIFICATION_ID,
-            buildNotification(snapshot, myLogo, opponentLogo)
+            buildNotification(snapshot, myLogo, opponentLogo, metrics)
         )
     }
 
@@ -349,6 +357,82 @@ class NotificationHelper(
                         "${formatScore(snapshot.myProjectedScore)} • " +
                         formatScore(snapshot.opponentProjectedScore)
             )
+            .setLargeIcon(largeIcon)
+            .setStyle(style)
+            .setContentIntent(openIntent)
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, R.drawable.ic_stat_fantasy),
+                    "Stop",
+                    stopIntent
+                ).build()
+            )
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setShowWhen(false)
+            .setShortCriticalText(chipText)
+            .setRequestPromotedOngoing(true)
+            .build()
+    }
+
+    @RequiresApi(37)
+    private fun metric(abbrev: String, name: String, score: Double): Notification.Metric {
+        val label = abbrev.ifBlank { name }.take(10)
+        return Notification.Metric(
+            Notification.Metric.FixedFloat(score.toFloat(), null, 0, 2),
+            label
+        )
+    }
+
+    @RequiresApi(37)
+    private fun buildMetricUpdate(
+        snapshot: FantasySnapshot,
+        myLogo: Bitmap?,
+        opponentLogo: Bitmap?
+    ): Notification {
+        val openIntent = android.app.PendingIntent.getActivity(
+            context,
+            1,
+            Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE or
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val stopIntent = android.app.PendingIntent.getService(
+            context,
+            2,
+            Intent(context, LiveScoreService::class.java).apply {
+                action = LiveScoreService.ACTION_STOP
+            },
+            android.app.PendingIntent.FLAG_IMMUTABLE or
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val chipText = if (snapshot.hasOpponent) {
+            "${snapshot.myScore.toInt()}-${snapshot.opponentScore.toInt()}".take(7)
+        } else {
+            "OFF"
+        }
+
+        val style = Notification.MetricStyle()
+            .addMetric(metric(snapshot.myTeamAbbrev, snapshot.myTeamName, snapshot.myScore))
+        if (snapshot.hasOpponent) {
+            style.addMetric(
+                metric(snapshot.opponentTeamAbbrev, snapshot.opponentTeamName, snapshot.opponentScore)
+            )
+        }
+
+        val largeIcon = if (myLogo != null || opponentLogo != null) {
+            pair(myLogo, opponentLogo)
+        } else {
+            null
+        }
+
+        return Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_fantasy)
+            .setSubText("${snapshot.shortPeriodLabel()} · ${snapshot.statusLabel()}")
             .setLargeIcon(largeIcon)
             .setStyle(style)
             .setContentIntent(openIntent)

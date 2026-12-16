@@ -146,7 +146,7 @@ class LiveScoreService : Service() {
 
             val wasFailed = lastPollFailed
             lastPollFailed = false
-            if (wasFailed || IslandState.displayMode.value == DisplayMode.LIVE_UPDATE) {
+            if (wasFailed || IslandState.displayMode.value != DisplayMode.ISLAND) {
                 renderNotification()
             }
 
@@ -170,11 +170,12 @@ class LiveScoreService : Service() {
 
     private fun renderNotification() {
         val snapshot = lastSnapshot ?: return
-        if (IslandState.displayMode.value == DisplayMode.LIVE_UPDATE) {
+        val mode = IslandState.displayMode.value
+        if (mode != DisplayMode.ISLAND) {
             val session = SecureSessionStore(this).getSession()
             val mine = LogoLoader.load(snapshot.myLogoUrl, "Mine", session)
             val opponent = LogoLoader.load(snapshot.opponentLogoUrl, "Opponent", session)
-            notificationHelper.show(snapshot, mine, opponent)
+            notificationHelper.show(snapshot, mine, opponent, mode == DisplayMode.LIVE_METRICS)
         } else {
             notificationHelper.showTracking()
         }
