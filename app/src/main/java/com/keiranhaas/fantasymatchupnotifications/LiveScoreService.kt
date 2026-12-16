@@ -171,7 +171,10 @@ class LiveScoreService : Service() {
     private fun renderNotification() {
         val snapshot = lastSnapshot ?: return
         if (IslandState.displayMode.value == DisplayMode.LIVE_UPDATE) {
-            notificationHelper.show(snapshot)
+            val session = SecureSessionStore(this).getSession()
+            val mine = LogoLoader.load(snapshot.myLogoUrl, "Mine", session)
+            val opponent = LogoLoader.load(snapshot.opponentLogoUrl, "Opponent", session)
+            notificationHelper.show(snapshot, mine, opponent)
         } else {
             notificationHelper.showTracking()
         }

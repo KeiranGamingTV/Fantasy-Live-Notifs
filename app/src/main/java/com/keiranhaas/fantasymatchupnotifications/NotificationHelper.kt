@@ -14,6 +14,12 @@ import android.graphics.drawable.Icon
 import androidx.annotation.RequiresApi
 import kotlin.math.max
 import kotlin.math.roundToInt
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Shader
+import com.keiranhaas.fantasymatchupnotifications.model.shortPeriodLabel
 
 class NotificationHelper(
     private val context: Context
@@ -85,11 +91,13 @@ class NotificationHelper(
     }
 
     fun buildNotification(
-        snapshot: FantasySnapshot
+        snapshot: FantasySnapshot,
+        myLogo: Bitmap? = null,
+        opponentLogo: Bitmap? = null
     ): android.app.Notification {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            return buildLiveUpdate(snapshot)
+            return buildLiveUpdate(snapshot, myLogo, opponentLogo)
         }
 
         val mainIntent =
@@ -209,16 +217,41 @@ class NotificationHelper(
     }
 
     fun show(
-        snapshot: FantasySnapshot
+        snapshot: FantasySnapshot,
+        myLogo: Bitmap? = null,
+        opponentLogo: Bitmap? = null
     ) {
         manager.notify(
             NOTIFICATION_ID,
-            buildNotification(snapshot)
+            buildNotification(snapshot, myLogo, opponentLogo)
         )
     }
 
+    private fun circle(source: Bitmap): Bitmap {
+        val size = 96
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val scale = size.toFloat() / minOf(source.width, source.height)
+        val shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        shader.setLocalMatrix(
+            android.graphics.Matrix().apply {
+                setScale(scale, scale)
+                postTranslate(
+                    (size - source.width * scale) / 2f,
+                    (size - source.height * scale) / 2f
+                )
+            }
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
+        Canvas(output).drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        return output
+    }
+
     @RequiresApi(Build.VERSION_CODES.BAKLAVA)
-    private fun buildLiveUpdate(snapshot: FantasySnapshot): Notification {
+    private fun buildLiveUpdate(
+        snapshot: FantasySnapshot,
+        myLogo: Bitmap?,
+        opponentLogo: Bitmap?
+    ): Notification {
         val openIntent = android.app.PendingIntent.getActivity(
             context,
             1,
@@ -269,14 +302,18 @@ class NotificationHelper(
             )
             .setProgress(share)
 
+        myLogo?.let { style.setProgressStartIcon(Icon.createWithBitmap(circle(it))) }
+        opponentLogo?.let { style.setProgressEndIcon(Icon.createWithBitmap(circle(it))) }
+
         return Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_fantasy)
             .setContentTitle(titleText)
-            .setContentText(snapshot.statusLabel())
-            .setSubText(
-                "Projected ${formatScore(snapshot.myProjectedScore)} • " +
+            .setContentText(
+                "${snapshot.statusLabel()} · Projected " +
+                        "${formatScore(snapshot.myProjectedScore)} • " +
                         formatScore(snapshot.opponentProjectedScore)
             )
+            .setSubText("${snapshot.shortPeriodLabel()} · ${snapshot.leagueName}")
             .setStyle(style)
             .setContentIntent(openIntent)
             .addAction(
